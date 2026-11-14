@@ -2,7 +2,7 @@
 
 **ECE 385: Digital Systems Laboratory | University of Illinois Urbana-Champaign | Fall 2026**
 
-**Team:** [Student 1] and [Student 2]  
+**Team:** krishen2 and arhamj3  
 **Development platform:** Real Digital Urbana FPGA (Spartan-7)  
 **Status:** In development, single-voice digital synthesis under simulation  
 **Last updated:** November 14, 2026
