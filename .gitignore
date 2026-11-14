@@ -1,0 +1,20 @@
+# Vivado generated directories
+*.cache/
+*.runs/
+*.sim/
+*.hw/
+*.ip_user_files/
+*.gen/
+.Xil/
+
+# Generated logs and simulation files
+*.jou
+*.log
+*.str
+*.wdb
+
+# Temporary files
+*.tmp
+*.bak
+
+/FPGA_Synthesizer/FPGA_Synthesizer.srcs/sources_1/new/synth_top.sv
