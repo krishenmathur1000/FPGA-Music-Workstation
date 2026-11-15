@@ -22,17 +22,29 @@ synth_top dut (
 
 initial begin
     phase_inc = 32'd37795712;
-    waveform_sel =2'b00;
 
+    // Reset
+    waveform_sel = 2'b00;
     repeat (2) @(negedge clk);
     rst = 0;
 
-    //Now we simulate about 10 ms of audio
+    // Sine wave
+    waveform_sel = 2'b00;
+    #10000000;
+
+    // Square wave
+    waveform_sel = 2'b01;
+    #10000000;
+
+    // Triangle wave
+    waveform_sel = 2'b10;
+    #10000000;
+
+    // Sawtooth wave
+    waveform_sel = 2'b11;
     #10000000;
 
     $finish;
-
 end
 
 endmodule
-
