@@ -4,7 +4,7 @@
 
 **Team:** krishen2 and arhamj3  
 **Development platform:** Real Digital Urbana FPGA (Spartan-7)  
-**Status:** In development, single-voice digital synthesis under simulation  
+**Status:** In development, baseline single-voice synthesis verified in behavioral simulation  
 **Last updated:** November 14, 2026
 
 > This README is the project's living engineering report. It records the design rationale, RTL architecture, interfaces, verification, measured results, and development history. Planned features and performance targets are explicitly distinguished from demonstrated results. Update this document as each subsystem is implemented and verified.
@@ -32,7 +32,7 @@
 
 This project develops an FPGA-based digital audio synthesizer controlled by human muscle activity measured using surface electromyography (EMG). The proposed system acquires muscle activity from a MyoWare sensor, digitizes the signal using an external analog-to-digital converter, processes it in custom SystemVerilog hardware, and converts muscle activation into musical control signals. The synthesizer uses direct digital synthesis (DDS), configurable waveform generation, two independently controlled voices, digital amplitude control, and mixing. An HDMI graphical interface is intended to display waveforms, active synthesizer settings, and muscle-control information in real time.
 
-To investigate audio quality beyond conventional waveform synthesis, the project additionally explores differentiated polynomial waveform (DPW) oscillators, including a hybrid second- and fourth-order sawtooth generator based on published research. The implementation follows a staged verification strategy: establish a functional standalone synthesizer, integrate the mandatory graphical interface, and then introduce EMG control. Most computational operations are intended to execute in FPGA RTL rather than on a general-purpose processor. At the current stage, the foundational DDS and sample-timing datapaths have been developed and exercised in behavioral simulation; full hardware integration and quantitative performance measurements remain pending.
+To investigate audio quality beyond conventional waveform synthesis, the project additionally explores differentiated polynomial waveform (DPW) oscillators, including a hybrid second- and fourth-order sawtooth generator based on published research. The implementation follows a staged verification strategy: establish a functional standalone synthesizer, integrate the mandatory graphical interface, and then introduce EMG control. Most computational operations are intended to execute in FPGA RTL rather than on a general-purpose processor. At the current stage, the foundational DDS and sample-timing datapaths have been verified in behavioral simulation, including all four baseline waveforms at a nominal 440 Hz. Full hardware integration and precision performance measurements remain pending.
 
 ## 2. Introduction and objectives
 
@@ -63,7 +63,7 @@ The project investigates the following design problems:
 | Audio sample | 16 bits, signed two's complement | Established design |
 | Voice count | 2 | Planned; one voice currently integrated in simulation |
 | Mixer intermediate width | At least 17 signed bits for two full-scale voices | Established requirement |
-| Waveforms | Sine, square, triangle, sawtooth | Baseline design; archive individual verification evidence |
+| Waveforms | Sine, square, triangle, sawtooth | All four verified in unit and integrated behavioral simulation |
 | Current sample-enable divider | 2,000 clock cycles | Implemented simulation configuration |
 | Current audio sample rate | 50 kHz (100 MHz / 2,000) | Provisional; not final audio hardware rate |
 | Audio output interface | TBD | Hardware selection pending |
@@ -78,9 +78,9 @@ The project investigates the following design problems:
 
 | Feature | Description | Current state |
 |---|---|---|
-| DDS phase accumulator | Programmable phase increment and sample-enable gating | Developed; basic simulation exercised |
-| Sample timing generator | Produces periodic single-cycle audio sample enables | Developed; simulation exercised |
-| Single-voice synthesizer | Combines sample timing, DDS and waveform generation | Integrated in behavioral simulation |
+| DDS phase accumulator | Programmable phase increment and sample-enable gating | Verified for increment, wraparound, enable hold and reset |
+| Sample timing generator | Produces periodic single-cycle audio sample enables | Verified with divider-4 unit test |
+| Single-voice synthesizer | Combines sample timing, DDS and waveform generation | All four baseline waveforms verified in integrated behavioral simulation |
 | Manual controls | Waveform, note, octave and voice selection | Planned |
 | Dual-voice synthesis | Independently configurable oscillators | Planned |
 | Mixer and amplitude control | Combine voices with defined output scaling | Planned |
@@ -230,7 +230,7 @@ The waveform generator maps phase to signed 16-bit amplitude samples. The four i
 | Triangle | Generate ascending and descending linear ramps |
 | Sawtooth | Generate a linear ramp with periodic discontinuity |
 
-All waveform output samples use two's-complement representation, with a nominal signed range of -32,768 through 32,767. The exact selector encoding, scaling, lookup table or approximation method, and pipeline latency must be documented from the actual implementation. The present top-level testbench uses `waveform_sel = 2'b00` for its sine test.
+All waveform output samples use two's-complement representation, with a nominal signed range of -32,768 through 32,767. The exact selector encoding, scaling, lookup table or approximation method, and pipeline latency must be documented from the actual implementation. The waveform selector encoding verified on November 14 is `00` = sine, `01` = square, `10` = triangle, and `11` = sawtooth. The extended top-level testbench exercises all four modes sequentially.
 
 Conventional square and sawtooth waveforms contain high harmonics that can exceed Nyquist frequency and fold into the audible band. This motivates the research extension described in Section 7.
 
@@ -420,84 +420,73 @@ Each experiment should record source commit, simulation top, Vivado version, par
 
 ### 9.2 Current simulation record
 
-| ID | Simulation | Stimulus / expected result | Status as of Nov 14 |
-|---|---|---|---|
-| SIM-01 | Phase accumulator | Quarter-cycle increment; advance, wrap, hold when disabled, reset | Basic simulation exercised; evidence pending archive |
-| SIM-02 | DDS oscillator | Exercise four waveform modes; change tuning word; disable enable; reset | Simulation run; individual results and evidence pending archive |
-| SIM-03 | Sample-enable generator | Divider 4; periodic one-cycle pulses, reset suppression | Simulation exercised; archive assertion/console output |
-| SIM-04 | `synth_top` | Divider 2000; tuning word 37,795,712; sine selection; 10 ms run | Integrated behavioral simulation viewed; cursor measurements pending |
+All five testbench stages were exercised on November 14 using Vivado behavioral simulation. Results are based on waveform inspection unless otherwise noted; automated assertion logs and precision cursor measurements have not yet been archived.
 
-No numerical result is marked as measured until the corresponding waveform or log is attached. The current source files and testbench revisions must be committed alongside the evidence.
+| ID | Simulation | Stimulus / expected result | Result |
+|---|---|---|---|
+| SIM-01 | Phase accumulator | Quarter-cycle increment; advance, wrap, hold, reset | Pass |
+| SIM-02 | DDS oscillator | Four waveform modes, tuning-word change and enable hold | Baseline pass; final reset not fully visible |
+| SIM-03 | Sample-enable generator | Divider 4; 10 ns pulses every 40 ns; reset suppression | Pass |
+| SIM-04 | Integrated single-voice synthesizer | Divider 2000; nominal 440 Hz sine and all four waveforms | Baseline pass |
+| SIM-05 | Waveform generator | Sweep phase for each waveform selection | Pass |
 
 ### 9.3 SIM-01: Phase accumulator
 
 **Purpose:** Verify the basic modulo accumulator independently from waveform generation.
 
-**Expected behavior:** Phase increments by `32'h40000000` on enabled clock edges, wraps at 32 bits, holds when `sample_en = 0`, and returns to zero on reset.
+![SIM-01: Phase accumulator timing](docs/simulations/phase_accumulator.png)
 
-**Evidence to add:**
+*Figure 4. Phase accumulator wraparound, disabled interval and reset.*
 
-<!-- After adding the actual PNG, uncomment the following line.
-![SIM-01: Phase accumulator timing](docs/figures/sim_01_phase_accumulator.png)
--->
-
-*Figure 4 (reserved). Phase accumulator simulation with phase wraparound, disabled interval and reset.*
-
-| Measurement | Expected | Actual |
+| Measurement | Expected | Observed |
 |---|---|---|
-| Phase increment | `0x40000000` | Pending |
-| Wrap sequence | 0, quarter, half, three-quarter, 0 | Pending |
-| Disabled phase change | 0 | Pending |
-| Phase after reset | 0 | Pending |
+| Phase increment | `0x40000000` | `0x40000000` per enabled clock |
+| Wrap sequence | 0, quarter, half, three-quarter, 0 | `00000000`, `40000000`, `80000000`, `C0000000`, `00000000` |
+| Disabled phase change | 0 | Phase holds at `C0000000` |
+| Phase after reset | 0 | `00000000` |
 
-### 9.4 SIM-02: DDS waveform verification
+### 9.4 SIM-02 and SIM-05: DDS and waveform verification
 
-**Purpose:** Verify waveform selection, phase-to-amplitude mapping, frequency control and enable behavior.
+The standalone waveform generator and integrated DDS oscillator were tested with all four selector values. The DDS testbench uses an initial tuning word of `32'h01000000`, followed by `32'h02000000` to test frequency doubling. These correspond to 256 and 128 enabled samples per phase cycle. Its accelerated stimulus is not the final audio sample cadence.
 
-The testbench `dds_oscillator_tb.sv` exercises sine, square, triangle and sawtooth using an initial tuning word of `32'h01000000`, then `32'h02000000` to test frequency doubling. The first word produces a phase cycle in 256 enabled samples; the second produces one in 128. The testbench drives sample events at an accelerated simulation cadence; do not confuse its clock-based waveform period with final audio playback frequency.
+![SIM-05: Waveform generator](docs/simulations/waveform_generator.png)
 
-<!-- Uncomment each line after its PNG exists.
-![DDS sine](docs/figures/sim_02a_dds_sine.png)
-![DDS square](docs/figures/sim_02b_dds_square.png)
-![DDS triangle](docs/figures/sim_02c_dds_triangle.png)
-![DDS sawtooth](docs/figures/sim_02d_dds_sawtooth.png)
-![DDS frequency change, hold and reset](docs/figures/sim_02e_dds_controls.png)
--->
+*Figure 5. Standalone waveform generator with all four selector values.*
 
-*Figures 5–9 (reserved). Four baseline waveforms and oscillator control test.*
+![SIM-02: DDS oscillator](docs/simulations/dds_oscillator.png)
 
-| Test | Expected | Actual |
+*Figure 6. DDS waveform selection, tuning-word change and enable hold.*
+
+| Test | Expected | Observed |
 |---|---|---|
-| Sine | Periodic sinusoidal approximation | Pending |
-| Square | Two-level periodic waveform | Pending |
-| Triangle | Alternating ascending/descending ramp | Pending |
-| Sawtooth | Ramp with wrap discontinuity | Pending |
-| Frequency change | 2:1 frequency ratio | Pending |
-| Enable deasserted | Phase holds; audio stable with unchanged controls | Pending |
-| Reset | Phase initializes to zero | Pending |
+| Sine (00) | Periodic sinusoidal approximation | Correct shape |
+| Square (01) | Two-level periodic waveform | `0x7FFF` and `0x8000` verified in standalone digital display |
+| Triangle (10) | Alternating ascending/descending ramp | Correct shape |
+| Sawtooth (11) | Ramp with wrap discontinuity | Correct conventional sawtooth |
+| Frequency change | 2:1 frequency ratio | Waveform period approximately halves |
+| Enable deasserted | Phase holds; audio stable with unchanged controls | Audio remains constant |
+| DDS final reset | Phase initializes to zero | Not fully visible in captured DDS waveform; separate confirmation pending |
+
+Vivado analog waveform display can interpolate between changes in the square-wave output, making it appear triangular. Digital display is used to verify the actual two-level output. The current sawtooth is conventional, not the planned DPW extension.
 
 ### 9.5 SIM-03: Sample-enable generator
 
-**Purpose:** Verify correct pulse interval, width and reset handling.
+The reduced-divider testbench uses `CYCLES_PER_SAMPLE = 4` at a 100 MHz clock.
 
-`sample_enable_generator_tb.sv` uses `CYCLES_PER_SAMPLE = 4` for fast verification. Expected pulses occur every four clock cycles (40 ns at a 100 MHz clock), and each pulse lasts one clock cycle (10 ns). The testbench is designed to check pulse behavior and print `ALL TESTS PASSED` when all checks succeed. Archive the actual transcript before quoting a pass.
+![SIM-03: Sample enable timing](docs/simulations/sample_enable_generator.png)
 
-<!--
-![Sample enable generator timing](docs/figures/sim_03_sample_enable.png)
--->
+*Figure 10. Reduced-divider unit simulation.*
 
-*Figure 10 (reserved). Reduced-divider unit simulation.*
-
-| Measurement | Expected | Actual |
+| Measurement | Expected | Observed |
 |---|---|---|
-| Clock period | 10 ns | Pending |
-| Pulse interval | 40 ns | Pending |
-| Pulse width | 10 ns | Pending |
-| Reset suppression | No enabled pulse during reset | Pending |
+| Clock period | 10 ns | 10 ns |
+| Pulse interval | 40 ns | 40 ns |
+| Pulse width | 10 ns | 10 ns |
+| Reset suppression | Output low during reset | Output low |
+
+The above values are read from the displayed simulation timing. The full divider-2000 pulse spacing and width still require a dedicated zoomed capture. The actual assertion/console transcript has not been archived.
 
 ### 9.6 SIM-04: Integrated single-voice synthesis
-
-**Purpose:** Verify realistic sample timing and musical frequency generation through the combined sample-enable and DDS datapaths.
 
 | Parameter | Simulation setting |
 |---|---|
@@ -507,28 +496,29 @@ The testbench `dds_oscillator_tb.sv` exercises sine, square, triangle and sawtoo
 | `CYCLES_PER_SAMPLE` | 2000 |
 | Provisional sample rate | 50 kHz |
 | `phase_inc` | `32'd37795712` |
-| `waveform_sel` | `2'b00` |
-| Simulation duration | 10 ms |
+| Original sine-only run | 10 ms |
+| Extended run | 40 ms, four 10 ms waveform intervals |
 
-<!--
-![Integrated 440 Hz sine, full waveform](docs/figures/sim_04a_synth_440hz.png)
-![Integrated DDS audio sample timing](docs/figures/sim_04b_synth_sample_timing.png)
--->
+![SIM-04: Nominal 440 Hz sine](docs/simulations/synth_top_440Hz.png)
 
-*Figure 11 (reserved). Integrated nominal 440 Hz sine output over 10 ms.*
+*Figure 11. Integrated nominal 440 Hz sine output over 10 ms.*
 
-*Figure 12 (reserved). Zoomed sample-enable timing and DDS phase/sample updates.*
+![SIM-04: All integrated waveforms](docs/simulations/synth_top_all_waveforms.png)
 
-| Measurement | Theoretical | Actual |
+*Figure 12. Extended simulation showing sine (0–10 ms), square (10–20 ms), triangle (20–30 ms), and sawtooth (30–40 ms). Phase continues across selector changes.*
+
+| Measurement or test | Expected | Observed |
 |---|---|---|
-| Sample-enable period | 20 us | Pending |
-| Sample-enable pulse width | 10 ns | Pending |
-| Audio waveform period | Approximately 2.273 ms | Pending |
-| Audio frequency | Approximately 440 Hz | Pending |
-| Cycles over 10 ms | Approximately 4.4 | Pending |
-| Sample amplitude range | Within signed 16-bit bounds | Pending |
+| Sample-enable period | 20 us | Periodic enables visible; precise zoom pending |
+| Sample-enable pulse width | 10 ns | Dedicated zoom pending |
+| Audio waveform period | Approximately 2.273 ms | Approximately 2.3 ms visually |
+| Audio frequency | Approximately 440 Hz | Consistent with nominal 440 Hz; cursor measurement pending |
+| Cycles over 10 ms | Approximately 4.4 | Approximately 4.4 cycles |
+| Sine, triangle, sawtooth | Correct waveform shapes | Pass |
+| Square | +32767 and -32768 | Pass, separately confirmed by the team in digital display |
+| Waveform switching | Correct selected mode | All four modes demonstrated |
 
-Calculate the measured frequency from cursor separation over K complete periods: `f_meas = K / delta_t`. Use `100 * abs(f_meas - f_target) / f_target` to calculate percentage frequency error. Measure between equivalent waveform points and record the cursor interval in seconds.
+Calculate a precision frequency measurement using cursor separation over K complete periods: `f_meas = K / delta_t`. Calculate percentage frequency error using `100 * abs(f_meas - f_target) / f_target`. These behavioral tests do not establish hardware audio playback, post-route timing closure, or DPW alias suppression.
 
 ### 9.7 Additional verification matrix
 
@@ -620,7 +610,8 @@ Archive oscilloscope traces, FFT plots, signal capture data, circuit photographs
 | 32-bit DDS phase | Provides fine frequency resolution with simple modulo arithmetic | Adopted |
 | Signed 16-bit samples | Standardized internal representation for waveform processing and mixing | Adopted |
 | At least 17-bit mixer intermediate | Prevents immediate overflow when summing two full-scale voices | Adopted; implementation pending |
-| Vivado source/testbench naming issue | DDS simulation initially failed elaboration due to module/source association; simulation setup corrected | Resolved in development; archive log if useful |
+| Vivado source/testbench naming issue | DDS simulation initially failed elaboration due to module/source association; simulation setup corrected | Resolved |
+| VS Code/Vivado duplicate source path | Edited testbench was not the file referenced by Vivado; corrected the workspace to the active project folder | Resolved; extended simulation runs for 40 ms |
 | Provisional 50 kHz sample rate | Simple integer divider for current simulation; final rate depends on hardware | Open |
 | Aliasing in discontinuous waveforms | Investigate DPW2/DPW4 while retaining conventional generator | Approved; implementation pending |
 | HDMI integration | Mandatory graphical interface; isolate video-specific clocking | Open |
@@ -639,7 +630,7 @@ For significant bugs, open a GitHub issue with the failing stimulus, waveform/lo
 | Nov 11–12 | RTL editing workflow established; phase-accumulator testing and basic DDS integration | Archive SIM-01/SIM-02 |
 | Nov 12 | Professor feedback addressed; hybrid DPW research extension approved | Preserve updated proposal and reference paper citation |
 | Nov 13 | DDS simulation source naming issue resolved; sample-enable generator and single-voice `synth_top` integrated; nominal 440 Hz behavioral simulation run | Archive SIM-03/SIM-04 and measure waveform cursors |
-| Nov 14 | Establish shared repository and living lab report | Add README, source, testbenches, simulation results and evidence index |
+| Nov 14 | Established repository; verified baseline phase, sample timing, waveform generation, DDS and integrated single-voice synthesis; extended testbench to 40 ms and resolved VS Code/Vivado duplicate-source path issue | Six simulation screenshots collected locally; commit testbench and evidence; precise frequency/timing measurements pending |
 
 ### 13.2 Planned milestones
 
@@ -661,7 +652,9 @@ These dates reflect the working project plan; use the course's official schedule
 - [x] Create Vivado project and organize RTL/testbenches.
 - [x] Develop foundational DDS, sample-enable and single-voice integration.
 - [x] Adopt professor-approved DPW research direction.
-- [ ] Archive current simulations and quantify the 440 Hz test.
+- [x] Verify all four baseline waveforms through the integrated single-voice synthesizer.
+- [x] Collect six simulation screenshots locally.
+- [ ] Archive screenshots and revised testbench in GitHub; quantify the 440 Hz test with cursors.
 - [ ] Commit reproducible RTL and testbenches.
 - [ ] Finalize audio hardware and physical pin constraints.
 - [ ] Complete manual controls, second voice and mixer.
@@ -687,7 +680,8 @@ FPGA_Synthesizer/
 ├── scripts/                 # Optional Vivado recreation and analysis scripts
 ├── models/                  # DPW / fixed-point reference models
 └── docs/
-    ├── figures/             # Waveforms, diagrams and hardware photographs
+    ├── simulations/         # Day 4 behavioral simulation screenshots
+    ├── figures/             # Additional diagrams and hardware photographs
     ├── reports/             # Vivado reports and simulation transcripts
     ├── data/                # Numeric sample captures and FFT/measurement data
     └── decisions/           # Interface and hardware selection records
@@ -702,7 +696,7 @@ The tree is a recommended organization, not a claim that every directory already
 3. Add files in `rtl/` as Design Sources and `tb/` as Simulation Sources. Retain the SystemVerilog file type.
 4. Set `synth_top` as the current **design** top for integrated core synthesis; select the desired testbench as the **simulation** top.
 5. Update compile order. Check that the referenced RTL hierarchy appears and no source is missing.
-6. Run behavioral simulation and compare results with Section 9. For `synth_top_tb`, run for 10 ms or until its testbench finishes.
+6. Run behavioral simulation and compare results with Section 9. For the revised `synth_top_tb`, run until `$finish` at approximately 40 ms. The earlier sine-only test ran for approximately 10 ms.
 
 Example Tcl commands for an existing project with files already added:
 
@@ -717,30 +711,27 @@ run all
 
 Close an already running simulation before switching the simulation top. If the testbench has no terminating `$finish`, use a bounded run instead of `run all`. Unit-level simulation tops should be selected individually. Board implementation instructions will be added when the physical interface and constraints are finalized.
 
-### 14.3 Evidence archive manifest: first commit
+### 14.3 Evidence archive manifest
 
-Capture the following from the current design and place the files under these relative paths. Screenshot names are deliberately standardized to match the reserved figure links in this report.
+The six Day 4 simulation screenshots were collected locally under `docs/simulations/`. The README links use those filenames; they will resolve on GitHub after the evidence is pushed.
 
-| Priority | File | Required contents |
-|---|---|---|
-| Now | `docs/figures/sim_01_phase_accumulator.png` | `clk`, `rst`, `sample_en`, `phase_inc`, phase; wrap, hold, reset |
-| Now | `docs/figures/sim_02a_dds_sine.png` | Full sine cycles; selector, phase, signed audio |
-| Now | `docs/figures/sim_02b_dds_square.png` | Full square cycles; selector and audio |
-| Now | `docs/figures/sim_02c_dds_triangle.png` | Full triangle cycles; selector and audio |
-| Now | `docs/figures/sim_02d_dds_sawtooth.png` | Full sawtooth cycles; selector and audio |
-| Now | `docs/figures/sim_02e_dds_controls.png` | Tuning word change, phase/sample hold and reset; separate screenshots if necessary |
-| Now | `docs/figures/sim_03_sample_enable.png` | Divider-4 test, clock, reset, counter (if visible), enable pulse width and spacing |
-| Now | `docs/figures/sim_04a_synth_440hz.png` | 10 ms output overview; cursors on matching waveform points |
-| Now | `docs/figures/sim_04b_synth_sample_timing.png` | Zoom of two or more 20 us enable intervals, phase and audio updates; separate ns-scale pulse screenshot if necessary |
-| Now | `docs/reports/sim_03_sample_enable.txt` | Actual testbench console transcript including pass/fail |
-| Now | `docs/reports/sim_04_synth_top.txt` | Actual simulation configuration, runtime, console output and cursor measurements |
-| Now | `docs/figures/project_sources.png` | Vivado Sources hierarchy, design top and FPGA part (capture part separately if needed) |
-| If core synthesis is ready | `docs/figures/impl_01_synthesized_schematic.png` | Open Synthesized Design schematic showing hierarchy |
-| If core synthesis is ready | `docs/figures/impl_02_core_utilization.png` | Utilization summary identifying the core-only run |
-| If core synthesis is ready | `docs/reports/core_utilization.rpt` | Text utilization report |
-| If core clock is constrained | `docs/reports/core_timing_summary.rpt` | Text post-synthesis timing report and constraint status |
-| Later | `docs/figures/impl_03_final_timing.png` | Final post-route timing summary |
-| Later | `docs/reports/final_utilization.rpt`, `final_timing_summary.rpt`, `final_drc.rpt` | Final implementation statistics and checks |
+| File | Contents / status |
+|---|---|
+| `docs/simulations/phase_accumulator.png` | Phase increment, wrap, enable hold and reset |
+| `docs/simulations/sample_enable_generator.png` | Divider-4 clock, pulse interval and width |
+| `docs/simulations/waveform_generator.png` | Four standalone waveform selections |
+| `docs/simulations/dds_oscillator.png` | Four DDS waveforms, frequency doubling, enable hold |
+| `docs/simulations/synth_top_440Hz.png` | Original 10 ms integrated sine simulation |
+| `docs/simulations/synth_top_all_waveforms.png` | Extended 40 ms integrated waveform simulation |
+| `docs/figures/sim_04b_synth_sample_timing.png` | Pending: zoom of full-divider enable interval and pulse width |
+| `docs/figures/project_sources.png` | Pending: Vivado Sources hierarchy, design top and FPGA part |
+| `docs/reports/sim_03_sample_enable.txt` | Pending: actual testbench console transcript |
+| `docs/reports/sim_04_synth_top.txt` | Pending: simulation configuration, transcript and cursor measurements |
+| `docs/figures/impl_01_synthesized_schematic.png` | Future: core synthesized schematic |
+| `docs/figures/impl_02_core_utilization.png` | Future: core utilization |
+| `docs/reports/core_utilization.rpt`, `core_timing_summary.rpt` | Future: core reports and constraint status |
+| `docs/figures/impl_03_final_timing.png` | Future: final post-route timing |
+| `docs/reports/final_utilization.rpt`, `final_timing_summary.rpt`, `final_drc.rpt` | Future: final implementation reports |
 
 Also preserve each existing testbench and any waveform configuration (`.wcfg`) that helps reproduce the views. If practical, save compact numeric sample exports (CSV) for later plotting. Do not commit giant binary simulation databases, personal absolute paths, or screenshots containing credentials. Uncomment figure links only once the corresponding files exist.
 
@@ -768,7 +759,7 @@ Suggested initial issue labels: `rtl`, `verification`, `hardware`, `hdmi`, `emg`
 
 ## 15. Conclusion and future work
 
-The project has established an FPGA-first architecture and foundational single-voice DDS signal path. The implemented core separates sample timing, phase accumulation and waveform generation, enabling controlled testing before adding musical controls and a physical audio interface. Behavioral simulation has been exercised; quantitative measurements and archived evidence are the immediate next steps.
+The project has established an FPGA-first architecture and foundational single-voice DDS signal path. The implemented core separates sample timing, phase accumulation and waveform generation, enabling controlled testing before adding musical controls and a physical audio interface. All four baseline waveforms have been verified in integrated behavioral simulation at nominal 440 Hz. Precision frequency and sample-timing measurements, source/evidence archival, and physical audio validation are the immediate next steps.
 
 Subsequent development will extend this core into a reliable dual-voice synthesizer, integrate the mandatory HDMI interface, investigate hybrid DPW alias suppression, and implement EMG acquisition and muscle-driven control. Final conclusions will be based on documented simulation results, measured hardware behavior, spectral comparisons, resource utilization and timing analysis. No final system performance claim is made at the current development stage.
 
