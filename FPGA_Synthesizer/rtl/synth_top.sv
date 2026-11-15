@@ -3,10 +3,23 @@ module synth_top #(
 )(
     input logic clk,
     input logic rst,
-    input logic [31:0] phase_inc,
-    input logic [1:0] waveform_sel,
+
+    //Now for Voice 1
+    input logic gate1,
+    input logic [31:0] phase_inc1,
+    input logic [1:0] waveform_sel1,
+    
+
+    //Now for voice 2
+    input logic gate2,
+    input logic [31:0] phase_inc2,
+    input logic [1:0] waveform_sel2,
+
+    //outputs
     output logic sample_en,
-    output logic [15:0] audio_sample
+    output logic signed [15:0] voice1_sample,
+    output logic signed [15:0] voice2_sample,
+    output logic signed [15:0] mixed_sample
 );
 
 sample_enable_generator #(
@@ -17,13 +30,31 @@ sample_enable_generator #(
     .sample_en(sample_en)
 );
 
-dds_oscillator dds_inst ( 
-    .clk(clk),
-    .rst(rst),
+synth_voice voice1_inst (
+    .clk (clk),
+    .rst (rst),
     .sample_en(sample_en),
-    .phase_inc(phase_inc),
-    .waveform_sel(waveform_sel),
-    .audio_sample(audio_sample)
+    .gate(gate1),
+    .phase_inc(phase_inc1),
+    .waveform_sel(waveform_sel1),
+    .audio_sample(voice1_sample)
 );
+
+synth_voice voice2_inst(
+    .clk (clk),
+    .rst (rst),
+    .sample_en(sample_en),
+    .gate(gate2),
+    .phase_inc(phase_inc2),
+    .waveform_sel(waveform_sel2),
+    .audio_sample(voice2_sample)
+);
+
+audio_mixer mixer_inst (
+    .voice1_sample(voice1_sample),
+    .voice2_sample(voice2_sample),
+    .mixed_sample(mixed_sample)
+);
+
 
 endmodule

@@ -18,3 +18,4 @@
 *.bak
 
 /FPGA_Synthesizer/FPGA_Synthesizer.srcs/sources_1/new/synth_top.sv
+*.dcp
