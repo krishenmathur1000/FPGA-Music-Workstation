@@ -1,0 +1,100 @@
+module dpw4_gain_lut (
+    input  logic [6:0] note_sel,
+    output logic [31:0] norm_gain
+);
+
+    always_comb begin
+        case (note_sel)
+            7'd0: norm_gain = 32'd3886683351;
+            7'd1: norm_gain = 32'd3268296625;
+            7'd2: norm_gain = 32'd2748299436;
+            7'd3: norm_gain = 32'd2311035998;
+            7'd4: norm_gain = 32'd1943341326;
+            7'd5: norm_gain = 32'd1634149699;
+            7'd6: norm_gain = 32'd1374149499;
+            7'd7: norm_gain = 32'd1155517798;
+            7'd8: norm_gain = 32'd971670497;
+            7'd9: norm_gain = 32'd817074426;
+            7'd10: norm_gain = 32'd687075000;
+            7'd11: norm_gain = 32'd577759019;
+            7'd12: norm_gain = 32'd485835419;
+            7'd13: norm_gain = 32'd408537323;
+            7'd14: norm_gain = 32'd343537430;
+            7'd15: norm_gain = 32'd288879500;
+            7'd16: norm_gain = 32'd242917666;
+            7'd17: norm_gain = 32'd204268615;
+            7'd18: norm_gain = 32'd171768765;
+            7'd19: norm_gain = 32'd144439725;
+            7'd20: norm_gain = 32'd121458861;
+            7'd21: norm_gain = 32'd102134303;
+            7'd22: norm_gain = 32'd85884375;
+            7'd23: norm_gain = 32'd72219877;
+            7'd24: norm_gain = 32'd60729427;
+            7'd25: norm_gain = 32'd51067150;
+            7'd26: norm_gain = 32'd42942191;
+            7'd27: norm_gain = 32'd36109937;
+            7'd28: norm_gain = 32'd30364716;
+            7'd29: norm_gain = 32'd25533577;
+            7'd30: norm_gain = 32'd21471096;
+            7'd31: norm_gain = 32'd18054966;
+            7'd32: norm_gain = 32'd15182358;
+            7'd33: norm_gain = 32'd12766790;
+            7'd34: norm_gain = 32'd10735547;
+            7'd35: norm_gain = 32'd9027483;
+            7'd36: norm_gain = 32'd7591178;
+            7'd37: norm_gain = 32'd6383395;
+            7'd38: norm_gain = 32'd5367774;
+            7'd39: norm_gain = 32'd4513742;
+            7'd40: norm_gain = 32'd3795589;
+            7'd41: norm_gain = 32'd3191697;
+            7'd42: norm_gain = 32'd2683887;
+            7'd43: norm_gain = 32'd2256871;
+            7'd44: norm_gain = 32'd1897795;
+            7'd45: norm_gain = 32'd1595849;
+            7'd46: norm_gain = 32'd1341943;
+            7'd47: norm_gain = 32'd1128435;
+            7'd48: norm_gain = 32'd948897;
+            7'd49: norm_gain = 32'd797924;
+            7'd50: norm_gain = 32'd670972;
+            7'd51: norm_gain = 32'd564218;
+            7'd52: norm_gain = 32'd474449;
+            7'd53: norm_gain = 32'd398962;
+            7'd54: norm_gain = 32'd335486;
+            7'd55: norm_gain = 32'd282109;
+            7'd56: norm_gain = 32'd237224;
+            7'd57: norm_gain = 32'd199481;
+            7'd58: norm_gain = 32'd167743;
+            7'd59: norm_gain = 32'd141054;
+            7'd60: norm_gain = 32'd118612;
+            7'd61: norm_gain = 32'd99741;
+            7'd62: norm_gain = 32'd83871;
+            7'd63: norm_gain = 32'd70527;
+            7'd64: norm_gain = 32'd59306;
+            7'd65: norm_gain = 32'd49870;
+            7'd66: norm_gain = 32'd41936;
+            7'd67: norm_gain = 32'd35264;
+            7'd68: norm_gain = 32'd29653;
+            7'd69: norm_gain = 32'd24935;
+            7'd70: norm_gain = 32'd20968;
+            7'd71: norm_gain = 32'd17632;
+            7'd72: norm_gain = 32'd14827;
+            7'd73: norm_gain = 32'd12468;
+            7'd74: norm_gain = 32'd10484;
+            7'd75: norm_gain = 32'd8816;
+            7'd76: norm_gain = 32'd7413;
+            7'd77: norm_gain = 32'd6234;
+            7'd78: norm_gain = 32'd5242;
+            7'd79: norm_gain = 32'd4408;
+            7'd80: norm_gain = 32'd3707;
+            7'd81: norm_gain = 32'd3117;
+            7'd82: norm_gain = 32'd2621;
+            7'd83: norm_gain = 32'd2204;
+            7'd84: norm_gain = 32'd1853;
+            7'd85: norm_gain = 32'd1558;
+            7'd86: norm_gain = 32'd1310;
+            7'd87: norm_gain = 32'd1102;
+            default: norm_gain = 32'd0;
+        endcase
+    end
+
+endmodule
