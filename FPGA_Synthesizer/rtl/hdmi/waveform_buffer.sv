@@ -38,12 +38,12 @@ module waveform_buffer #(
         rd_data = '0;
     end
 
-    always_ff @(posedge wr_clk) begin
+    always @(posedge wr_clk) begin
         if (wr_en)
             mem[wr_addr] <= wr_data;
     end
 
-    always_ff @(posedge rd_clk) begin
+    always @(posedge rd_clk) begin
         rd_data <= mem[rd_addr];
     end
 
