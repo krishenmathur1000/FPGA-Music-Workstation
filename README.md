@@ -1,15 +1,15 @@
-# Muscle-Controlled FPGA Digital Synthesizer
+# FPGA Multi-Instrument Music Workstation
 
 **ECE 385: Digital Systems Laboratory | University of Illinois Urbana-Champaign | Fall 2026**
 
 **Team:** krishen2 and arhamj3  
 **Development platform:** Real Digital Urbana FPGA (Spartan-7)  
-**Status:** In development, dual-voice standalone audio synthesizer demonstrated on hardware; HDMI, DPW and EMG integration pending  
-**Last updated:** November 15, 2026 (Day 5)
+**Status:** Multi-instrument audio RTL implemented, simulation verified and timing closed. Final hardware and keyboard integration pending.
+**Last updated:** December 5, 2026
 
 > This README is the project's living engineering report. It records the design rationale, RTL architecture, interfaces, verification, measured results, and development history. Planned features and performance targets are explicitly distinguished from demonstrated results. Update this document as each subsystem is implemented and verified.
 
-**Current milestone (Dec 3, 2026):** [Piano oscillator simulation and FFT results](#piano-dsp-verification-december-3-2026). The earlier sections are retained as historical baseline documentation.
+**Current milestone:** [Multi-Instrument DSP Development](#multi-instrument-dsp-development-december-5-2026). EMG has been removed from scope with TA approval. Earlier sections are retained as historical documentation.
 
 ## Table of contents
 
@@ -855,3 +855,201 @@ Harmonic amplitudes are evaluated at nominal harmonic frequencies using the full
 The SVG figures are vector replots of the actual capture spectra, peak-pooled into 600 display bins and quantized to approximately 1.67 dB per display step; the tables use full-resolution numerical measurements. Original high-resolution PNG plots are retained separately in the local evidence archive.
 
 See [piano DSP bring-up documentation](FPGA_Synthesizer/docs/piano_dsp.md).
+
+
+## Multi-Instrument DSP Development: December 5, 2026
+
+### Project Direction
+
+The project is now a keyboard-controlled FPGA music workstation
+featuring piano, guitar, percussion and alias-suppressed
+waveform synthesis.
+
+DSP development and verification are performed in the standalone
+audio project before integration with HDMI and keyboard controls.
+
+### System Specifications
+
+| Parameter | Value |
+|---|---|
+| FPGA | Spartan-7 |
+| System clock | 100 MHz |
+| Sampling frequency | 50 kHz |
+| Audio resolution | Signed 16-bit |
+| DDS phase resolution | 32-bit |
+| Voice count | 2 |
+| Note range | 88 notes |
+| Audio output | PWM |
+| Implementation language | SystemVerilog |
+
+### Instrument Architecture
+
+| Mode | Instrument | DSP Technique |
+|---|---|---|
+| 00 | Piano | Six-harmonic additive synthesis |
+| 01 | Guitar | Karplus-Strong string modeling |
+| 10 | Drums | Filtered noise and damped DDS |
+| 11 | Synthesizer | Hybrid DPW2/DPW4 |
+
+### Piano Synthesis
+
+- Six independently weighted harmonics.
+- Exponential harmonic amplitude envelopes.
+- Frequency-dependent harmonic suppression.
+- Nyquist-aware anti-aliasing.
+- Independent voice attack and release.
+- Dual-voice piano polyphony verified.
+
+### Guitar Synthesis
+
+- Karplus-Strong feedback delay architecture.
+- 2048 x 16-bit delay memory per voice.
+- 12-bit fractional delay interpolation.
+- Combined sinusoidal and LFSR excitation.
+- Low-pass feedback filtering.
+- Note-dependent damping.
+- First-order digital DC-blocking filter.
+- Pipelined fixed-point arithmetic.
+
+The revised guitar engine improves fundamental strength,
+sustain and digital headroom relative to the initial
+noise-excited implementation.
+
+### Percussion Synthesis
+
+| Drum | Synthesis Method |
+|---|---|
+| Kick | 150 Hz to 48 Hz DDS frequency sweep |
+| Snare | 180 Hz resonance and filtered noise |
+| Hi-hat | High-pass FIR filtered LFSR noise |
+
+Features include:
+
+- Independent exponential amplitude envelopes.
+- One-shot triggering.
+- Held-key retrigger prevention.
+- Overlapping percussion sounds.
+- Sample-valid synchronization.
+- Extended-precision mixing and saturation.
+
+### Drum Note Mapping
+
+| Note | Index | Drum |
+|---|---|---|
+| C4 | 39 | Kick |
+| D4 | 41 | Snare |
+| E4 | 43 | Hi-hat |
+
+### New RTL Modules
+
+- guitar_delay_lut.sv
+- guitar_voice.sv
+- drum_kick.sv
+- drum_snare.sv
+- drum_hihat.sv
+- drum_voice.sv
+
+The existing synth_voice.sv module has been extended
+to support all four instrument modes.
+
+### Functional Verification
+
+| Testbench | Result | Errors |
+|---|---|---:|
+| piano_polyphony_tb | PASS | 0 |
+| guitar_voice_tb | PASS | 0 |
+| drum_engines_tb | PASS | 0 |
+| drum_voice_tb | PASS | 0 |
+| instrument_switching_tb | PASS | 0 |
+
+Instrument switching was verified using the actual
+2000-clock audio sample interval.
+
+### Measured Audio Simulation Results
+
+| Parameter | Result |
+|---|---:|
+| Guitar V1 peak amplitude | 16347 |
+| Guitar V2 peak amplitude | 12691 |
+| Guitar V2 headroom | 8.24 dB |
+| Kick peak amplitude | 13433 |
+| Snare peak amplitude | 8713 |
+| Hi-hat peak amplitude | 7401 |
+| Percussion mixer peak | 7077 |
+| Percussion mixer headroom | 13.31 dB |
+| Overlapping percussion samples | 4050 |
+| Integrated single-voice peak | 30630 |
+
+Blackman-window FFT analysis was used to evaluate
+frequency content, harmonic behavior and decay.
+
+### Post-Implementation Timing Results
+
+Design top: urbana_audio_top
+
+| Parameter | Result |
+|---|---:|
+| Clock frequency | 100 MHz |
+| Worst negative slack | +0.316 ns |
+| Worst hold slack | +0.013 ns |
+| Worst pulse width slack | +4.500 ns |
+| Total negative slack | 0 ns |
+| Total hold slack | 0 ns |
+| Failing timing endpoints | 0 |
+
+All user-specified timing constraints are met.
+
+### FPGA Resource Utilization
+
+| Resource | Used | Available | Utilization |
+|---|---:|---:|---:|
+| LUTs | 5723 | 32600 | 17.56% |
+| Flip-flops | 5719 | 65200 | 8.77% |
+| Slices | 2064 | 8150 | 25.33% |
+| DSP48E1 | 40 | 120 | 33.33% |
+| BRAM tiles | 5.5 | 75 | 7.33% |
+
+### Resource Cost of Percussion Integration
+
+| Resource | Before | After |
+|---|---:|---:|
+| LUTs | 4537 | 5723 |
+| Flip-flops | 4772 | 5719 |
+| DSP blocks | 32 | 40 |
+| BRAM tiles | 4.5 | 5.5 |
+| Setup slack | 0.320 ns | 0.316 ns |
+
+### Development Workflow
+
+- VS Code for RTL and testbench development.
+- Vivado XSim for behavioral verification.
+- Python for numerical and spectral analysis.
+- Vivado for synthesis and implementation.
+- Git feature branches for independent development.
+- Standalone audio verification before HDMI integration.
+
+### Remaining Tasks
+
+- [x] Hybrid DPW synthesis
+- [x] Additive piano synthesis
+- [x] Piano polyphony verification
+- [x] Karplus-Strong guitar synthesis
+- [x] Kick, snare and hi-hat synthesis
+- [x] Percussion mixing
+- [x] Instrument switching verification
+- [x] Audio-only timing closure
+- [ ] Full multi-instrument dual-voice regression
+- [ ] Combined mixer headroom verification
+- [ ] Timing and methodology warning review
+- [ ] Physical audio quality evaluation
+- [ ] Keyboard integration
+- [ ] Final HDMI and DSP integration
+- [ ] Final demonstration and project report
+
+### Known Limitations
+
+- Hold timing margin is positive but tight at 13 ps.
+- Integrated single-voice headroom is approximately 0.59 dB.
+- Full dual-voice clipping performance remains unverified.
+- Guitar and percussion sound quality requires listening tests.
+- Final multi-instrument HDMI implementation remains pending.

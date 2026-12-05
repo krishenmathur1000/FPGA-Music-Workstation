@@ -6,10 +6,11 @@ module synth_voice (
     input logic [31:0] phase_inc,
     input logic [6:0] note_sel,
     input logic [1:0] waveform_sel,
+
     output logic signed [15:0] audio_sample
 );
 
-    // Existing DDS and ADSR datapath
+    // DDS datapath
     logic signed [15:0] dds_sample;
     logic [15:0] gain;
     logic signed [16:0] signed_gain;
@@ -23,20 +24,37 @@ module synth_voice (
     logic [1:0] piano_stage;
     logic [7:0] piano_level;
 
-    logic piano_mode;
-    logic piano_mode_q;
-    logic output_piano;
+    // Guitar datapath
+    logic signed [15:0] guitar_sample;
+    logic guitar_valid;
 
-    assign piano_mode = (waveform_sel == 2'b00);
+    // Drum datapath
+    logic signed [15:0] drum_sample;
+    logic drum_valid;
+
+    // Instrument selection
+    logic piano_mode;
+    logic guitar_mode;
+    logic drum_mode;
+
+    logic [1:0] mode_q;
+    logic [1:0] output_mode;
+
+    assign piano_mode  = (waveform_sel == 2'b00);
+    assign guitar_mode = (waveform_sel == 2'b01);
+    assign drum_mode   = (waveform_sel == 2'b10);
 
     always_ff @(posedge clk) begin
         if (rst)
-            piano_mode_q <= 1'b0;
+            mode_q <= 2'b00;
         else if (sample_en)
-            piano_mode_q <= piano_mode;
+            mode_q <= waveform_sel;
     end
 
-    // Existing waveform generator
+    // ==============================
+    // DDS synthesis
+    // ==============================
+
     dds_oscillator dds_inst (
         .clk(clk),
         .rst(rst),
@@ -48,7 +66,6 @@ module synth_voice (
         .sample_valid(sample_valid)
     );
 
-    // Existing ADSR envelope
     adsr_envelope adsr_inst (
         .clk(clk),
         .rst(rst),
@@ -66,7 +83,10 @@ module synth_voice (
             product <= dds_sample * signed_gain;
     end
 
-    // New additive piano voice
+    // ==============================
+    // Additive piano synthesis
+    // ==============================
+
     piano_voice piano_inst (
         .clk(clk),
         .rst(rst),
@@ -83,19 +103,84 @@ module synth_voice (
         .level(piano_level)
     );
 
-    // Switch output only when selected data is valid
+    // ==============================
+    // Karplus-Strong guitar
+    // ==============================
+
+    guitar_voice guitar_inst (
+        .clk(clk),
+        .rst(rst),
+        .sample_en(sample_en),
+        .gate(gate & guitar_mode),
+        .note_sel(note_sel),
+        .audio_sample(guitar_sample),
+        .sample_valid(guitar_valid)
+    );
+
+    // ==============================
+    // Percussion synthesis
+    // ==============================
+
+    drum_voice drum_inst (
+        .clk(clk),
+        .rst(rst),
+        .sample_en(sample_en),
+        .gate(gate & drum_mode),
+        .note_sel(note_sel),
+        .audio_sample(drum_sample),
+        .sample_valid(drum_valid)
+    );
+
+    // ==============================
+    // Valid-synchronized selection
+    // ==============================
+
     always_ff @(posedge clk) begin
-        if (rst)
-            output_piano <= 1'b0;
-        else if (piano_mode_q && piano_valid)
-            output_piano <= 1'b1;
-        else if (!piano_mode_q && sample_valid)
-            output_piano <= 1'b0;
+        if (rst) begin
+            output_mode <= 2'b00;
+        end else begin
+
+            case (mode_q)
+
+                2'b00:
+                    if (piano_valid)
+                        output_mode <= 2'b00;
+
+                2'b01:
+                    if (guitar_valid)
+                        output_mode <= 2'b01;
+
+                2'b10:
+                    if (drum_valid)
+                        output_mode <= 2'b10;
+
+                2'b11:
+                    if (sample_valid)
+                        output_mode <= 2'b11;
+
+                default:
+                    output_mode <= 2'b00;
+
+            endcase
+        end
     end
 
-    // Select instrument output
-    assign audio_sample = output_piano
-                        ? piano_sample
-                        : (product >>> 15);
+    // Instrument output multiplexer
+
+    always_comb begin
+        case (output_mode)
+
+            2'b00: audio_sample = piano_sample;
+
+            2'b01: audio_sample = guitar_sample;
+
+            2'b10: audio_sample = drum_sample;
+
+            2'b11: audio_sample = product >>> 15;
+
+            default: audio_sample = 16'sd0;
+
+        endcase
+    end
 
 endmodule
