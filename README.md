@@ -3,827 +3,305 @@
 **ECE 385: Digital Systems Laboratory | University of Illinois Urbana-Champaign | Fall 2026**
 
 **Team:** krishen2 and arhamj3  
-**Development platform:** Real Digital Urbana FPGA (Spartan-7)  
-**Status:** Multi-instrument audio RTL implemented, simulation verified and timing closed. Final hardware and keyboard integration pending.
-**Last updated:** December 5, 2026
+**Platform:** Real Digital Urbana FPGA (Spartan-7)  
+**Status:** Standalone DSP verified in simulation and on hardware; ready for keyboard and HDMI integration.  
+**Last updated:** December 6, 2026
 
-> This README is the project's living engineering report. It records the design rationale, RTL architecture, interfaces, verification, measured results, and development history. Planned features and performance targets are explicitly distinguished from demonstrated results. Update this document as each subsystem is implemented and verified.
-
-**Current milestone:** [Multi-Instrument DSP Development](#multi-instrument-dsp-development-december-5-2026). EMG has been removed from scope with TA approval. Earlier sections are retained as historical documentation.
+An FPGA-based music workstation inspired by GarageBand, designed to turn keyboard input into playable musical notes using real-time digital synthesis and a graphical HDMI interface. All audio synthesis and mixing are implemented in SystemVerilog RTL.
 
 ## Table of contents
 
-1. [Abstract](#1-abstract)
-2. [Introduction and objectives](#2-introduction-and-objectives)
-3. [System specifications and features](#3-system-specifications-and-features)
-4. [Hardware and development environment](#4-hardware-and-development-environment)
-5. [System architecture](#5-system-architecture)
-6. [RTL design and theory of operation](#6-rtl-design-and-theory-of-operation)
-7. [Research extension: alias-suppressed waveform synthesis](#7-research-extension-alias-suppressed-waveform-synthesis)
-8. [Module descriptions and interfaces](#8-module-descriptions-and-interfaces)
-9. [Verification methodology and simulation results](#9-verification-methodology-and-simulation-results)
-10. [FPGA implementation and design statistics](#10-fpga-implementation-and-design-statistics)
-11. [Hardware testing and experimental results](#11-hardware-testing-and-experimental-results)
-12. [Design challenges and engineering decisions](#12-design-challenges-and-engineering-decisions)
-13. [Development progress and milestones](#13-development-progress-and-milestones)
-14. [Repository organization and reproduction](#14-repository-organization-and-reproduction)
-15. [Conclusion and future work](#15-conclusion-and-future-work)
-16. [References](#16-references)
+1. [Overview and objectives](#1-overview-and-objectives)
+2. [System specifications](#2-system-specifications)
+3. [System architecture](#3-system-architecture)
+4. [RTL design and theory of operation](#4-rtl-design-and-theory-of-operation)
+5. [Research: alias-suppressed synthesis](#5-research-alias-suppressed-synthesis)
+6. [Module interfaces](#6-module-interfaces)
+7. [Verification and spectral analysis](#7-verification-and-spectral-analysis)
+8. [Implementation results](#8-implementation-results)
+9. [Hardware testing](#9-hardware-testing)
+10. [Development history and engineering decisions](#10-development-history-and-engineering-decisions)
+11. [Repository and reproduction](#11-repository-and-reproduction)
+12. [Integration status and remaining work](#12-integration-status-and-remaining-work)
+13. [References](#13-references)
 
-## 1. Abstract
+## 1. Overview and objectives
 
-This project develops an FPGA-based digital audio synthesizer controlled by human muscle activity measured using surface electromyography (EMG). The proposed system acquires muscle activity from a MyoWare sensor, digitizes the signal using an ADC (onboard XADC under evaluation, external ADC as fallback), processes it in custom SystemVerilog hardware, and converts muscle activation into musical control signals. The synthesizer uses direct digital synthesis (DDS), configurable waveform generation, two independently controlled voices, digital amplitude control, and mixing. An HDMI graphical interface is intended to display waveforms, active synthesizer settings, and muscle-control information in real time.
+The project implements a two-voice, multi-instrument digital music workstation on the Urbana FPGA. The final demonstration is intended to allow a player to perform a song on a computer keyboard while the HDMI interface displays musical notes and audio activity. The audio core supports additive piano, Karplus-Strong guitar, synthesized percussion, and a hybrid DPW sawtooth synthesizer. Each voice accepts independent note, instrument and gate inputs.
 
-To investigate audio quality beyond conventional waveform synthesis, the project additionally explores differentiated polynomial waveform (DPW) oscillators, including a hybrid second- and fourth-order sawtooth generator based on published research. The implementation follows a staged verification strategy: establish a functional standalone synthesizer, integrate the mandatory graphical interface, and then introduce EMG control. Most computational operations are intended to execute in FPGA RTL rather than on a general-purpose processor. As of Day 5, the dual-voice DDS synthesizer, per-voice ADSR, saturating mixer and PWM output have passed behavioral verification. The implemented audio subsystem meets its 100 MHz internal timing constraint after inserting a multiplication pipeline register (post-route WNS +1.936 ns), and audible playback on the Urbana board has been demonstrated. HDMI, DPW, EMG integration and quantitative analog measurements remain pending.
+The primary engineering objectives are:
 
-## 2. Introduction and objectives
+- Generate accurate musical pitches over the 88-note piano range using fixed-point arithmetic.
+- Produce distinct, musically useful instrument timbres rather than relying only on elementary waveforms.
+- Investigate anti-aliasing using differentiated polynomial waveform synthesis.
+- Support two simultaneous voices with predictable gain and overflow behavior.
+- Meet the 100 MHz FPGA timing requirement using pipelined datapaths and sample-valid synchronization.
+- Integrate keyboard controls and live HDMI visualization with the verified audio core.
+- Validate the design through reproducible simulation, spectral analysis, implementation reports and hardware listening tests.
 
-Conventional electronic synthesizers use buttons, keys, and other manual controls to generate and manipulate audio. An EMG-controlled synthesizer instead uses the electrical activity of skeletal muscles as an input, enabling a hands-free and expressive human-machine interface. The FPGA provides a deterministic platform for parallel signal processing, digital oscillator generation, audio processing, and visualization.
+## 2. System specifications
 
-The primary engineering objective is to construct a reliable, interactive digital system with independently verifiable hardware modules. The synthesizer is developed first so that its audio functionality can be tested without a connected EMG sensor. This also provides a manual fallback mode for debugging and demonstration. The graphical interface is a core system requirement, not an optional enhancement. Muscle sensing is subsequently integrated as a control layer, allowing the audio datapath to remain largely unchanged.
+| Parameter | Value |
+|---|---|
+| FPGA | Xilinx Spartan-7 `xc7s50csga324-1` |
+| System clock | 100 MHz |
+| Clock period | 10 ns |
+| Audio sample rate | 50 kHz (configured) |
+| Sample-enable interval | 2,000 core clocks / 20 us |
+| Sample representation | Signed 16-bit two's complement |
+| DDS phase / tuning word | Unsigned 32-bit |
+| Note range | A0 through C8, indices 0–87 |
+| Independent audio voices | 2 |
+| Mixer intermediate | Signed 17-bit |
+| Audio output | 10-bit PWM; same mono mix on both channels |
+| PWM carrier | 97.65625 kHz nominal |
+| Manual controls | Onboard switches and reset |
+| Final user interface | Keyboard input and HDMI display; integration pending |
+| RTL language | SystemVerilog |
+| Development tools | Vivado 2022.2, XSim, VS Code, Python, Git/GitHub |
 
-The project investigates the following design problems:
+### Instrument modes and output gains
 
-- Generating stable, programmable audio frequencies using fixed-point DDS.
-- Designing a sample-timed audio datapath within a 100 MHz FPGA clock domain.
-- Implementing multiple waveforms, independent voices, and controlled mixing without arithmetic overflow.
-- Suppressing aliasing in discontinuous waveforms using computationally efficient polynomial techniques.
-- Processing noisy EMG data and translating muscle activity into repeatable musical behavior.
-- Presenting useful real-time information through an FPGA-based HDMI interface.
-- Validating correctness, resource usage, timing closure, and real-world system response.
+| Mode (`waveform_sel`) | Instrument | Synthesis technique | Final relative gain |
+|---|---|---|---:|
+| `00` | Piano | Six-harmonic additive synthesis | 1.0 |
+| `01` | Guitar | Fractional-delay Karplus-Strong | 1.0 |
+| `10` | Drums | Damped DDS and filtered pseudorandom noise | 2.0 (+6.02 dB) |
+| `11` | Sawtooth synthesizer | Hybrid DPW2/DPW4 with ADSR | 0.5 (-6.02 dB) |
 
-## 3. System specifications and features
+The mode encoding applies to the integrated `synth_voice` interface. The lower-level conventional `waveform_generator` retains its separate sine/square/triangle/sawtooth encoding for oscillator development and testing.
 
-### 3.1 Design parameters
+## 3. System architecture
 
-| Parameter | Design value / target | Status |
-|---|---|---|
-| FPGA | Spartan-7 `xc7s50csga324-1` | Confirmed in Vivado project |
-| Board clock | 100 MHz | Confirmed platform specification; final constraints to verify |
-| Core clock period | 10 ns | Derived |
-| DDS phase accumulator | 32 bits, unsigned | Established design |
-| Audio sample | 16 bits, signed two's complement | Established design |
-| Voice count | 2 | Integrated; independently gated in simulation |
-| Mixer intermediate width | 17 signed bits | Implemented; saturated to signed 16 bits |
-| Waveforms | Sine, square, triangle, sawtooth | All four verified in unit and integrated behavioral simulation |
-| Current sample-enable divider | 2,000 clock cycles | Baseline hardware configuration |
-| Current audio sample rate | 50 kHz (100 MHz / 2,000) | Configured; physical measurement pending |
-| Audio output interface | 10-bit PWM, onboard stereo jack | Audible bench playback demonstrated |
-| EMG sensor | MyoWare 2.0, RAW and envelope outputs intended | Planned; safety and input range pending |
-| ADC | Onboard XADC candidate; external ADC fallback | JSTICK access, conditioning and TA approval pending |
-| User interface | Switch controls; HEX and HDMI planned | Temporary bench mapping implemented |
-| EMG-to-audio latency | <20 ms | Target, not measured |
-| FPGA LUT utilization | <60% | Initial audio synthesis 1.37%; full system pending |
-| Core timing closure | 100 MHz | Audio baseline post-route timing passed |
-
-### 3.2 Baseline features
-
-| Feature | Description | Current state |
-|---|---|---|
-| DDS phase accumulator | Programmable phase increment and sample-enable gating | Verified for increment, wraparound, enable hold and reset |
-| Sample timing generator | Produces periodic single-cycle audio sample enables | Verified with divider-4 unit test |
-| Single-voice synthesizer | Combines sample timing, DDS and waveform generation | All four baseline waveforms verified in integrated behavioral simulation |
-| Manual controls | 88-note LUT, debounced note/waveform switches, two synchronized gate switches | Implemented; exhaustive hardware verification pending |
-| Dual-voice synthesis | Independently configurable DDS and ADSR | Integrated regression passed |
-| Mixer and amplitude control | Per-voice ADSR and saturating addition | Mixer 12/12 tests passed |
-| Physical audio output | 10-bit PWM and onboard reconstruction circuit | PWM 5/5 tests passed; audible hardware playback reported |
-| HEX display feedback | Show selected synthesizer parameters | Planned |
-| HDMI graphical interface | Real-time waveform and synthesizer state visualization | Required; planned |
-| EMG acquisition and processing | ADC acquisition, conditioning, activation detection and control | Planned |
-| Manual fallback mode | Operate synth independently of the sensor | Standalone audio demonstrated; full system fallback pending |
-
-### 3.3 Research and optional features
-
-The approved research extension is hybrid DPW2/DPW4 sawtooth synthesis with quantitative aliasing analysis. Per-voice attack, decay, sustain and release (ADSR) envelopes are implemented and verified. Additional filters/effects and more elaborate EMG mappings remain optional. The DPW path must not prevent use of the conventional oscillator as a fallback.
-
-## 4. Hardware and development environment
-
-### 4.1 Hardware
-
-| Component | Purpose | Status |
-|---|---|---|
-| Real Digital Urbana | Main FPGA development platform | Available |
-| MyoWare 2.0 | Surface EMG acquisition | Planned integration |
-| ADC | Digitize sensor voltage | Onboard XADC under evaluation; external fallback TBD |
-| Audio conversion/output stage | FPGA PWM and Urbana onboard filter/amplifier | Audible wired-headphone playback reported; output voltage and load characterization pending |
-| HDMI monitor | Display live graphical interface | Required for demo |
-| Oscilloscope, function generator, bench PSU | Independent electrical testing | Available lab equipment |
-| Electrodes and leads | EMG acquisition | To be confirmed |
-
-The board contains 16 switches, pushbuttons, LEDs, eight seven-segment digits and an HDMI interface. The FPGA target is explicitly `xc7s50csga324-1`; do not substitute a different part or use a constraint file from another board. Pin locations, I/O standards, supply voltages, ADC input range, and audio electrical requirements must be checked against the actual board and component documentation before integration.
-
-**EMG electrical safety:** Validate the ADC and processing chain with a function generator or other non-body-connected source first. Before attaching electrodes, use a course-approved safe power and isolation arrangement. Do not connect body-attached electrodes to a mains-referenced bench instrument or non-isolated USB/power path. Obtain lab staff approval for the final wiring and test procedure.
-
-### 4.2 Software and tools
-
-- AMD/Xilinx Vivado 2022.2: SystemVerilog simulation (XSim), synthesis, implementation, timing analysis and FPGA programming.
-- Visual Studio Code: RTL and testbench source editing.
-- Git and GitHub: source control, task tracking, issue discussion and report development.
-- Python or MATLAB: planned offline fixed-point reference models, FFT analysis and experimental plots.
-- Vitis: available if needed for course-provided interface infrastructure; core signal processing remains RTL-based.
-
-## 5. System architecture
-
-### 5.1 Proposed full-system block diagram
-
-```mermaid
-flowchart LR
-    EMG["MyoWare EMG sensor"] --> ADC["ADC: XADC candidate / external fallback"]
-    ADC --> ACQ["ADC interface"]
-    ACQ --> DSP["EMG conditioning / DSP"]
-    DSP --> ACT["Activation and intensity detection"]
-    ACT --> CTRL["Synth control / mode selection"]
-    SW["Switches and buttons"] --> CTRL
-    CLK["100 MHz clock / reset"] --> EN["Sample enable generator"]
-    EN --> V1["DDS voice 1"]
-    EN --> V2["DDS voice 2"]
-    CTRL --> V1
-    CTRL --> V2
-    V1 --> G1["Voice amplitude control"]
-    V2 --> G2["Voice amplitude control"]
-    CTRL --> G1
-    CTRL --> G2
-    G1 --> MIX["Signed digital mixer"]
-    G2 --> MIX
-    MIX --> OUT["Audio output interface"]
-    OUT --> SPK["Audio playback"]
-    MIX --> VIS["Waveform buffer / graphical renderer"]
-    DSP --> VIS
-    CTRL --> VIS
-    VIS --> HDMI["HDMI display"]
-    CTRL --> HEX["HEX display feedback"]
-```
-
-*Figure 1. Proposed full-system architecture. The diagram describes intended functional partitioning, not a completed implementation or final pin-level schematic.*
-
-### 5.2 Current dual-voice audio RTL architecture
+### 3.1 Target integrated workstation
 
 ```mermaid
 flowchart TD
-    SW["Switch synchronizers / manual_controls"] --> LUT["88-note note_lut"]
-    SW --> G["Independent gate synchronizers"]
-    LUT --> V1["DDS voice 1 + ADSR"]
-    LUT --> V2["DDS voice 2 + ADSR"]
-    G --> V1
-    G --> V2
-    CLK["100 MHz clock / reset"] --> SE["Sample enable: divide by 2000"]
-    SE --> V1
-    SE --> V2
-    V1 --> R1["Registered amplitude product"]
-    V2 --> R2["Registered amplitude product"]
-    R1 --> MIX["17-bit sum / 16-bit saturation"]
-    R2 --> MIX
+    KB["Keyboard input"] --> CTRL["Key mapping and voice allocation"]
+    SW["Manual switch controls"] --> CTRL
+    CTRL --> LUT["88-note tuning-word LUTs"]
+    CTRL --> V1["Instrument voice 1"]
+    CTRL --> V2["Instrument voice 2"]
+    LUT --> V1
+    LUT --> V2
+    CLK["100 MHz clock / reset"] --> EN["50 kHz sample enable"]
+    EN --> V1
+    EN --> V2
+    V1 --> MIX["17-bit sum and divide by two"]
+    V2 --> MIX
     MIX --> PWM["10-bit PWM"]
-    PWM --> JACK["Urbana audio jack L/R"]
+    PWM --> JACK["Stereo audio jack / speakers"]
+    MIX --> VIS["Waveform and status display"]
+    CTRL --> VIS
+    VIS --> HDMI["HDMI monitor"]
 ```
 
-*Figure 2. Day 5 audio subsystem. The board wrapper is `urbana_audio_top`; the internal core is `synth_top`. Both stereo channels carry the same mono mix.*
+The standalone audio path is hardware verified. The keyboard controller and final connection to the HDMI display are still integration work. An earlier switch-controlled HDMI bring-up was demonstrated; that is not sign-off of the final multi-instrument system.
 
-### 5.3 Data flow and clocking
-
-The core audio path uses a single 100 MHz clock with a periodic sample-enable signal. The sample enable is a clock enable, not a new fabric-generated clock. DDS phase advances at audio sample instants while the FPGA continues operating at its system clock. This simplifies timing analysis and allows future audio arithmetic to be scheduled across system-clock cycles if required.
-
-The HDMI subsystem may require separate pixel and serializer clocks according to the selected video infrastructure. These are not part of the single-clock audio-core assumption. Any audio-to-video or ADC-to-core clock-domain crossings must be explicitly designed and verified using appropriate synchronizers, handshakes or buffering.
-
-## 6. RTL design and theory of operation
-
-### 6.1 Sample-enable generator
-
-The sample-enable generator divides the system clock into periodic audio-update events. A counter increments every system-clock cycle and generates a single-cycle `sample_en` pulse at its terminal count. The counter then returns to zero. Reset clears the counter and inhibits sample events.
-
-For an integer divider N:
-
-```math
-f_s = \frac{f_{clk}}{N}, \qquad T_s = N T_{clk}
-```
-
-In the current provisional configuration, N = 2,000 and the 100 MHz clock produces a 50 kHz sample-enable rate (20 microseconds between pulses). The reduced-divider unit test uses N = 4 to make verification easy. If the final audio hardware requires a different sample rate, the divider or timing architecture and DDS tuning words must be updated together. Not every sample rate is an integer divisor of 100 MHz.
-
-### 6.2 Phase accumulator and direct digital synthesis
-
-The 32-bit unsigned phase accumulator represents one waveform cycle over the range 0 to 2^32 - 1. At each enabled audio sample, the accumulator adds a programmable phase increment. Natural binary overflow implements wraparound. When the sample enable is deasserted, the phase remains unchanged; reset initializes the phase.
-
-```math
-P[n] = (P[n-1] + \Delta P) \bmod 2^{32}
-```
-
-The oscillator frequency is determined by the phase increment and actual sample rate:
-
-```math
-f_{out} = \frac{\Delta P}{2^{32}} f_s
-```
-
-```math
-\Delta P = \operatorname{round}\left(\frac{f_{out}}{f_s}2^{32}\right)
-```
-
-For the provisional 50 kHz sample rate, a 440 Hz note requires a tuning word of approximately 37,795,712. The nominal note period is approximately 2.273 ms. A 10 ms simulation should therefore contain approximately 4.4 cycles. These are theoretical predictions for comparison with the waveform, not cursor measurements.
-
-An early phase-accumulator unit test used `32'h40000000`, corresponding to a quarter-cycle phase step. With the enable asserted, the expected phase sequence is `00000000`, `40000000`, `80000000`, `C0000000`, and `00000000` after wraparound. Additional tests should cover zero increment, arbitrary increments, reset and sample-enable gaps.
-
-### 6.3 Waveform generation
-
-The waveform generator maps phase to signed 16-bit amplitude samples. The four intended baseline waveforms are:
-
-| Waveform | Principle |
-|---|---|
-| Sine | Approximate a sinusoidal phase-to-amplitude mapping using the committed RTL method |
-| Square | Select high or low amplitude based on phase position |
-| Triangle | Generate ascending and descending linear ramps |
-| Sawtooth | Generate a linear ramp with periodic discontinuity |
-
-All waveform output samples use two's-complement representation, with a nominal signed range of -32,768 through 32,767. The exact selector encoding, scaling, lookup table or approximation method, and pipeline latency must be documented from the actual implementation. The waveform selector encoding verified on November 14 is `00` = sine, `01` = square, `10` = triangle, and `11` = sawtooth. The extended top-level testbench exercises all four modes sequentially.
-
-Conventional square and sawtooth waveforms contain high harmonics that can exceed Nyquist frequency and fold into the audible band. This motivates the research extension described in Section 7.
-
-### 6.4 DDS oscillator integration
-
-The `dds_oscillator` module combines the phase accumulator and waveform generator. It accepts a sample enable, 32-bit tuning word and two-bit waveform selection and produces a signed 16-bit audio sample. This hierarchy isolates phase generation from the waveform mapping and supports independent unit tests as well as future waveform replacements.
-
-The `synth_top` module combines the shared sample-enable generator, two `synth_voice` instances and the saturating mixer. The original single-voice test remains historical evidence. The board wrapper is `urbana_audio_top`.
-
-### 6.5 Musical controls and dual-voice synthesis
-
-`manual_controls` synchronizes and debounces the nine note/waveform switches. The 88-entry `note_lut` uses tuning words for the configured 50 kHz sample rate. Index 48 corresponds to nominal A4 (440 Hz). The two core voices accept independent tuning words, waveform selections and gates. The manual bench wrapper deliberately shares the note/waveform selection and sets voice 2 one octave above voice 1.
-
-| Switch | Bench function |
-|---|---|
-| SW0–6 | Note index (0–87; out-of-range LUT defaults to index 0) |
-| SW7–8 | Waveform: 00 sine, 01 square, 10 triangle, 11 sawtooth |
-| SW9 | Voice 1 gate |
-| SW10 | Voice 2 gate |
-| SW11–15 | Unused |
-
-Gate switches use two-stage synchronization but are not separately debounced. The manual mapping is temporary; independent note selection and final user interface are future work.
-
-#### Per-voice ADSR and amplitude arithmetic
-
-The FSM states are IDLE, ATTACK, DECAY, SUSTAIN and RELEASE. A high gate starts attack; a low gate initiates release. Retriggering during release attacks from the current gain. Gain is unsigned 16-bit, with unity = 32768 and sustain = 16384. Default attack/decay/release steps are 64/16/16 per sample. At 50 kHz the nominal full attack is 10.24 ms, decay to sustain is 20.48 ms, and release from sustain is 20.48 ms, excluding state-transition overhead.
-
-Each DDS sample is signed 16-bit. The zero-extended gain is converted to signed 17-bit, multiplied into a signed 33-bit product, and arithmetically shifted right by 15. The product is registered on every 100 MHz clock with synchronous reset. This adds one 10 ns clock cycle to the amplitude datapath and breaks the critical path without changing the gain scale or nominal audio sample rate. Both voices use the same pipeline latency.
-
-### 6.6 Digital mixing
-
-A signed 17-bit sum represents the complete two-voice range of −65,536 to +65,534. Both operands are sign-extended before addition; the output clamps to −32,768 or +32,767 instead of wrapping around. Saturating addition preserves individual voice amplitude but can clip when loud voices overlap. No master volume or automatic headroom management is implemented yet.
-
-### 6.7 Audio output
-
-The signed sample is converted to offset binary by XOR with 16'h8000, then its upper ten bits determine PWM duty. A 10-bit free-running counter generates a nominal 97.65625 kHz carrier from the 100 MHz clock. Duty is latched only at counter wrap. Signed zero maps to 50% duty. The 50 kHz audio-update and PWM periods are not phase-locked on a one-to-one basis; spectral effects and analog response remain to be measured.
-
-The board-level `urbana_audio_top` sends identical PWM to left and right audio pins B13/B14 (LVCMOS33). The Urbana onboard audio filter/amplifier reconstructs the signal. Clock N15 is constrained to 10 ns; reset J2 and switch pins follow the lab XDC. The board-specific file is `urbana_audio.xdc`. The first hardware playback was successful without the proposed temporary digital attenuation. No external power amplifier is required for the onboard jack; powered monitors are an optional bench playback device. Output amplitude and compatible load still require characterization.
-
-### 6.8 EMG acquisition and digital processing (planned)
-
-The MyoWare sensor measures surface muscle activity. RAW and envelope outputs are intended for acquisition. The onboard XADC through the JSTICK analog header is the candidate path (HORZ/VAUX1 and VERT/VAUX15 are provisional); actual board access, analog range/conditioning and TA approval are required. An external ADC remains a fallback. Raw EMG normally requires conditioning before it is suitable for control. The intended processing chain is:
-
-```text
-ADC samples -> offset handling / digital conditioning
-            -> rectification or magnitude estimation
-            -> smoothing / envelope estimation
-            -> threshold and activation detection
-            -> normalized muscle-control value
-            -> synthesizer control
-```
-
-Filter choice, coefficients, word lengths, ADC resolution, acquisition rate, threshold/hysteresis and calibration procedure remain open engineering decisions. The sensor's envelope output may also be evaluated as an acquisition/debug reference, but the final configuration must be recorded. The baseline musical behavior is relaxed muscle = silence and contracted muscle = sound, with activation intensity intended to control a musical parameter such as amplitude. Other mappings are secondary.
-
-### 6.9 HDMI and display interface (planned)
-
-The HDMI interface is a required subsystem. It will visualize the synthesized waveform and active controls, and eventually the EMG signal or processed activation. Prior ECE 385 HDMI lab infrastructure may be reused where permitted; reused code/IP and original modifications will be identified. The teammate has been assigned ownership of the graphical subsystem: target 1280 × 720 at 60 Hz with a 640 × 480 fallback and 1080p feasibility as a stretch investigation. These modes are design targets, not demonstrated capabilities of the integrated project. Video timing, clocks, waveform buffering, graphics and CDC must be verified with the Lab 7 infrastructure. The teammate develops RTL/testbenches independently; Vivado integration and hardware tests run on the available workstation. The HEX displays will provide supplementary local control feedback.
-
-## 7. Research extension: alias-suppressed waveform synthesis
-
-### 7.1 Motivation and literature
-
-The approved project extension investigates the paper *Alias-Suppressed Oscillators Based on Differentiated Polynomial Waveforms* by Vesa Välimäki, Juhan Nam, Julius O. Smith and Jonathan S. Abel (2010). Conventional discrete-time sawtooth synthesis creates harmonics that may exceed the Nyquist frequency, causing aliasing. DPW methods instead form a polynomial of a periodic ramp and apply discrete differentiation to obtain a waveform with reduced aliasing.
-
-### 7.2 DPW2 and DPW4
-
-In a general DPW implementation, a polynomial waveform p[n] is generated from normalized oscillator phase and differentiated. The second-order path uses a first finite difference; the fourth-order path uses a third finite difference.
-
-```math
-D_2[n] = p_2[n]-p_2[n-1]
-```
-
-```math
-D_4[n] = p_4[n]-3p_4[n-1]+3p_4[n-2]-p_4[n-3]
-```
-
-Each path additionally needs frequency-dependent normalization and defined fixed-point scaling. The precise polynomials and normalization factors must be taken from the reference paper and confirmed in a software reference model before RTL implementation. These equations alone are not a complete oscillator implementation.
-
-The hybrid structure investigated in the paper's Figure 16 uses the lower-order path at lower frequencies and the higher-order path at higher frequencies. The initial research plan uses approximately 500 Hz as a candidate transition region, subject to verification against the reference design and fixed-point analysis. Higher-order differentiation introduces precision and cancellation concerns at low frequencies; the hybrid architecture is intended to balance audio quality, numerical behavior and hardware cost.
-
-### 7.3 Proposed FPGA implementation
+### 3.2 Audio voice datapath
 
 ```mermaid
 flowchart LR
-    PH["DDS phase / normalized ramp"] --> P2["Second-order polynomial"]
-    PH --> P4["Fourth-order polynomial"]
-    P2 --> D2["First difference"]
-    P4 --> D4["Third difference"]
-    D2 --> N2["Frequency-dependent scaling"]
-    D4 --> N4["Frequency-dependent scaling"]
-    N2 --> AL["Latency alignment"]
-    N4 --> AL
-    AL --> BL["Frequency-dependent blend / selection"]
-    PH --> NAIVE["Conventional sawtooth"]
-    BL --> MUX["Waveform mode selection"]
-    NAIVE --> MUX
-    MUX --> S["Signed 16-bit audio sample"]
+    IN["Note, tuning word, gate, mode"] --> P["Additive piano"]
+    IN --> G["Karplus-Strong guitar"]
+    IN --> D["Percussion engines"]
+    IN --> S["Hybrid DPW + ADSR"]
+    P --> M["Valid-synchronized mode selection and gain"]
+    G --> M
+    D --> M
+    S --> M
+    M --> OUT["Signed 16-bit voice sample"]
 ```
 
-*Figure 3. Proposed hybrid DPW sawtooth datapath. The precise implementation and blend function remain under development.*
+Two identical instances of `synth_voice` share the periodic sample enable generated by `synth_top`. The sample enable is a clock enable, not a separate fabric-generated clock. Computation is scheduled across core-clock cycles between audio samples. Instrument engines provide individual valid signals to coordinate output selection. Their latencies must be respected when sampling audio for graphics.
 
-The investigation will include polynomial evaluation using fixed-point arithmetic, delay registers for differencing, frequency-dependent gain, latency alignment, crossover blending and output quantization. Intermediate word lengths, DSP usage, overflow bounds, startup transients and the zero-frequency case must be addressed. The conventional waveform path remains available during development.
+The graphics subsystem uses separate pixel and serializer clocks. Status and waveform transfers between clock domains require the existing synchronization/buffering mechanisms and final integration verification. The previous DDS-only display capture delay must be checked against all instrument engines before final sign-off.
 
-### 7.4 Research verification plan
+## 4. RTL design and theory of operation
 
-| Experiment | Comparison | Metric / evidence |
-|---|---|---|
-| Reference-model validation | Floating-point DPW2, DPW4 and hybrid | Time-domain waveform and frequency response |
-| Fixed-point validation | Floating-point versus quantized implementation | Maximum/RMS error and overflow behavior |
-| Aliasing comparison | Naive sawtooth versus DPW2, DPW4 and hybrid | FFT and consistently defined alias-energy metric |
-| Frequency sweep | Low, crossover-region and high notes | Spectral behavior, amplitude and continuity |
-| RTL cross-check | SystemVerilog output versus fixed-point model | Sample-by-sample agreement after latency alignment |
-| Hardware cost | Conventional versus DPW design | LUT, FF, DSP, BRAM, timing and pipeline latency |
+### 4.1 Sample timing and direct digital synthesis
 
-For reproducibility, record sample rate, actual oscillator frequency, FFT length, window, normalization, transient-discard interval and alias-measurement definition. No alias-reduction figure is claimed until the experiment is run.
+The sample-enable generator emits a one-core-clock pulse every 2,000 cycles. At 100 MHz this yields 50 kHz, with 20 us between updates. The unsigned phase accumulator advances only on an enabled sample and wraps naturally modulo 2^32.
 
-## 8. Module descriptions and interfaces
+```math
+P[n]=(P[n-1]+\Delta P)\bmod 2^{32}
+```
 
-### 8.1 Current source modules
+```math
+f_{out}=\frac{\Delta P}{2^{32}}f_s,\qquad
+\Delta P=\operatorname{round}\left(\frac{f_{out}}{f_s}2^{32}\right)
+```
 
-| Source file | Function | Day 5 status |
-|---|---|---|
-| `rtl/phase_accumulator.sv` | 32-bit modulo phase accumulation | Verified |
-| `rtl/waveform_generator.sv` / `sine_lut.sv` | Phase-to-signed-audio mapping | Verified baseline |
-| `rtl/dds_oscillator.sv` | Phase and waveform integration | Verified |
-| `rtl/sample_enable_generator.sv` | Periodic clock enable | Verified |
-| `rtl/manual_controls.sv` / `note_lut.sv` | Debounced note/waveform selection and 88 tuning words | Integrated |
-| `rtl/adsr_envelope.sv` | Five-state gain envelope | Verified |
-| `rtl/synth_voice.sv` | DDS, ADSR and registered amplitude product | Integrated regression passed |
-| `rtl/audio_mixer.sv` | Signed saturating two-voice mixer | 12/12 tests passed |
-| `rtl/synth_top.sv` | Shared sample enable, two voices and mixer | Integrated regression passed |
-| `rtl/audio_pwm.sv` | 10-bit PWM | 5/5 tests passed |
-| `rtl/manual_synth_top.sv` | Switch controls, gates and PWM | Integrated for hardware |
-| `rtl/urbana_audio_top.sv` | Physical board wrapper | Bitstream generated; playback reported |
+The nominal frequency resolution at 50 kHz is about 11.64 microhertz. The 88-entry `note_lut` provides tuning words for the configured sample rate. A4 is index 48 (440 Hz), C4 is index 39, and C8 is index 87. The 256-entry sine LUT uses the upper eight bits of phase for amplitude lookup.
 
-Paths are relative to the local FPGA project; committed Day 5 source and evidence updates are pending at the time of this README revision.
+### 4.2 Additive piano
 
-### 8.2 Current interface contracts
+The piano uses six independently weighted harmonic components with time-varying amplitude envelopes. Harmonic gains are independently controlled to create a more piano-like timbre and decay than a single oscillator.
 
-**`synth_top`**
+```math
+x[n]=\sum_{h=1}^{6} A_h[n]\sin(h\phi[n])
+```
 
-| Port / parameter | Direction | Width | Function |
+Frequency-dependent harmonic suppression prevents a harmonic at or above the Nyquist boundary from being intentionally generated. For example, the sixth harmonic of C8 exceeds 25 kHz and is disabled. The oscillator is pipelined and its unit test verifies the 24-cycle output latency. Independent attack and release behavior has been verified in the two-voice piano test.
+
+Relevant modules: `piano_oscillator`, `piano_harmonic_lut`, `piano_envelope`, `piano_voice`.
+
+### 4.3 Karplus-Strong guitar
+
+The guitar uses a feedback delay line to approximate a vibrating string. The delay length depends on the selected note, and fractional interpolation improves pitch accuracy when the desired period is not an integer number of samples. Low-pass feedback and damping progressively remove energy from the loop.
+
+- 2,048 x 16-bit delay memory per voice.
+- 12-bit fractional-delay interpolation.
+- Combined sinusoidal and LFSR excitation.
+- Low-pass feedback, note-dependent damping and first-order digital DC blocking.
+- Pipelined fixed-point arithmetic and note-dependent initialization.
+
+The revised guitar engine improves fundamental strength, sustain and digital headroom relative to the initial noise-excited implementation. Its note-range and integrated behavior are covered by the guitar and multi-instrument testbenches.
+
+Relevant modules: `guitar_delay_lut`, `guitar_voice`.
+
+### 4.4 Percussion
+
+| Drum | Note | Index | Synthesis method |
+|---|---|---:|---|
+| Kick | C4 | 39 | DDS pitch sweep from approximately 150 Hz toward 48 Hz |
+| Snare | D4 | 41 | 180 Hz resonance and high-pass filtered LFSR noise |
+| Hi-hat | E4 | 43 | High-pass FIR filtered LFSR noise |
+
+Each engine implements independent exponential amplitude decay. The RTL uses shift-and-subtract updates of the form `env - (env >> k) - 1`, avoiding an envelope multiplier for the decay coefficient itself.
+
+| Envelope | Shift | Approximate time constant at 50 kHz |
+|---|---:|---:|
+| Kick amplitude | 11 | 40.96 ms |
+| Snare noise | 11 | 40.96 ms |
+| Snare tone | 10 | 20.48 ms |
+| Hi-hat amplitude | 9 | 10.24 ms |
+
+These are approximate exponential time constants, not the total time until the engine reaches zero. The original decay settings were retained after listening tests.
+
+The percussion controller triggers a drum once on a new gate or a change to a supported note while the gate is held. It prevents continuous retriggering of a held note and allows different drum tails to overlap. The three engine outputs are collected using a valid mask, summed in signed 18-bit arithmetic, scaled by approximately 0.375 and saturated to the range -16,384 through +16,383 before voice-level gain balancing.
+
+Relevant modules: `drum_kick`, `drum_snare`, `drum_hihat`, `drum_voice`.
+
+### 4.5 Sawtooth envelope and instrument gain balancing
+
+The DPW sawtooth path uses a five-state ADSR FSM: IDLE, ATTACK, DECAY, SUSTAIN and RELEASE. The nominal unsigned gain format uses 32,768 for unity and 16,384 for sustain. The default attack/decay/release steps are 64/16/16 per sample, giving nominal full attack of 10.24 ms and decay/release from the specified levels of approximately 20.48 ms, excluding transition overhead.
+
+The signed oscillator sample and zero-extended gain are multiplied into a signed 33-bit registered product. The original output used `product >>> 15`; the final sawtooth output uses `product >>> 16`, providing an additional factor of one half.
+
+Hardware listening initially identified the sawtooth as the loudest mode and percussion as the quietest. The final instrument multiplexer retains unity gain for piano and guitar, doubles the percussion output using `drum_sample <<< 1`, and halves the DPW output. Doubling the bounded percussion sample produces a signed result within -32,768 through +32,766. No additional DSP multipliers are required. Internal percussion saturation can still occur during overlapping hits; the outer gain does not undo that saturation.
+
+### 4.6 Two-voice mixer and PWM output
+
+The mixer sign-extends both 16-bit voice samples, adds them in signed 17-bit arithmetic, then performs an arithmetic right shift by one:
+
+```math
+y[n]=\left\lfloor\frac{x_1[n]+x_2[n]}{2}\right\rfloor
+```
+
+This fixed averaging architecture guarantees the final mixer result remains in the signed 16-bit range for any representable pair of voice inputs. It also attenuates a single active voice by approximately 6 dB. This prevents overflow at the two-voice addition stage; it does not prove that upstream arithmetic is free of clipping.
+
+`audio_pwm` adds `16'h8000` to the signed sample to convert to offset binary. The ten most significant bits set the PWM duty cycle at the carrier counter boundary. A 10-bit counter running at 100 MHz produces a nominal 97.65625 kHz PWM carrier. The same PWM signal is driven to the left and right audio outputs.
+
+## 5. Research: alias-suppressed synthesis
+
+The research extension follows Välimäki, Nam, Smith and Abel's 2010 paper on alias-suppressed oscillators. Conventional sawtooth discontinuities generate high-frequency harmonics that can fold into the audible band when sampled. Differentiated polynomial waveform methods reduce aliasing by differentiating a periodic polynomial waveform.
+
+The DPW2 path uses a first finite difference of a second-order polynomial; DPW4 uses a third finite difference of a fourth-order polynomial:
+
+```math
+D_2[n]=p_2[n]-p_2[n-1]
+```
+
+```math
+D_4[n]=p_4[n]-3p_4[n-1]+3p_4[n-2]-p_4[n-3]
+```
+
+Frequency-dependent gain LUTs provide normalization. The hybrid approach uses the lower-order path at lower notes and the higher-order path at higher notes, balancing spectral quality against fixed-point precision and hardware cost. The DPW4 and hybrid datapaths were pipelined to support the 100 MHz design clock.
+
+```mermaid
+flowchart LR
+    PH["DDS phase"] --> P2["DPW2 polynomial / first difference"]
+    PH --> P4["DPW4 polynomial / third difference"]
+    P2 --> N2["DPW2 normalization"]
+    P4 --> N4["DPW4 normalization"]
+    N2 --> H["Hybrid selection"]
+    N4 --> H
+    H --> S["Signed audio sample"]
+```
+
+Source modules: `dpw2_saw.sv`, `dpw4_saw.sv`, `hybrid_dpw_saw.sv` and their gain LUTs. Verification includes normalization tests, low/middle/high note captures, Blackman-window spectral comparisons and hybrid regression. The hybrid tests passed and audible sawtooth playback was confirmed. No numerical aggregate alias-reduction figure is asserted here without the corresponding archived comparison data.
+
+## 6. Module interfaces
+
+All core paths use the 100 MHz clock and active-high reset. Note indices and tuning words should be updated coherently by the control layer.
+
+### 6.1 `synth_top` integration contract
+
+| Port / parameter | Direction | Width | Purpose |
 |---|---|---|---|
 | `CYCLES_PER_SAMPLE` | Parameter | Integer | Default 2000 |
-| `clk`, `rst` | Input | 1 each | 100 MHz clock, active-high reset |
-| `gate1`, `gate2` | Input | 1 each | Independent note gates |
-| `phase_inc1`, `phase_inc2` | Input | 32 each | Unsigned tuning words |
-| `waveform_sel1`, `waveform_sel2` | Input | 2 each | Independent waveform selection |
-| `sample_en` | Output | 1 | DDS/ADSR update enable |
-| `voice1_sample`, `voice2_sample` | Output | 16 signed each | Registered-product scaled voices |
-| `mixed_sample` | Output | 16 signed | Saturating mix |
+| `clk`, `rst` | Input | 1 each | System clock and reset |
+| `gate1`, `gate2` | Input | 1 each | Independent voice gates |
+| `note_sel1`, `note_sel2` | Input | 7 each | Independent musical note indices |
+| `phase_inc1`, `phase_inc2` | Input | 32 each | DDS tuning words |
+| `waveform_sel1`, `waveform_sel2` | Input | 2 each | Instrument selection |
+| `sample_en` | Output | 1 | Periodic audio update enable |
+| `voice1_sample`, `voice2_sample` | Output | Signed 16 each | Instrument voice samples after gain |
+| `mixed_sample` | Output | Signed 16 | Averaged audio output |
 
-**Additional interfaces:** `adsr_envelope(clk,rst,sample_en,gate,gain)`; `synth_voice(clk,rst,sample_en,gate,phase_inc,waveform_sel,audio_sample)`; `audio_mixer(voice1_sample,voice2_sample,mixed_sample)`; `audio_pwm(clk,rst,audio_sample,pwm_out)`; `urbana_audio_top(clk,reset,sw_i[15:0],audio_l,audio_r)`. For future graphics, capture audio samples after the one-clock product latency; synchronize or buffer transfers into the pixel domain. Do not assume `sample_en` itself indicates a newly registered product on the same edge.
+`sample_en` starts computation; it does not indicate that every instrument has produced its new sample on the same edge. The integration layer must allow the selected instrument paths to settle before capturing the new mix. Each voice supports a different instrument, although the manual wrapper uses a shared instrument selection.
 
-**`dds_oscillator`**
+### 6.2 Source modules
 
-| Port | Direction | Width | Function |
-|---|---|---|---|
-| `clk` | Input | 1 | System clock |
-| `rst` | Input | 1 | Active-high reset |
-| `sample_en` | Input | 1 | Phase-update enable |
-| `phase_inc` | Input | 32 | DDS tuning word |
-| `waveform_sel` | Input | 2 | Waveform selection |
-| `audio_sample` | Output | 16, signed | Generated audio sample |
+All paths below are relative to `FPGA_Synthesizer/`.
 
-**`sample_enable_generator`**
-
-| Port / parameter | Direction | Width | Function |
-|---|---|---|---|
-| `CYCLES_PER_SAMPLE` | Parameter | Integer | Number of core-clock cycles per sample |
-| `clk` | Input | 1 | System clock |
-| `rst` | Input | 1 | Active-high reset |
-| `sample_en` | Output | 1 | Single-cycle enable at terminal count |
-
-The sample-enable counter width is derived from the divider parameter using `$clog2`. The current tested configurations are 4 and 2000; confirm parameter handling before using special cases such as a divider of 1. Reset timing, lower-level port names, waveform selector encoding, and sample latency should be finalized against the committed source. Do not treat unverified naming as a frozen interface.
-
-### 8.3 Proposed additional modules
-
-| Functional block | Responsibility | Interface decisions pending |
-|---|---|---|
-| EMG/manual control arbitration | Select sensor or manual musical controls | Final mapping, synchronization, calibration |
-| DPW waveform engine | Polynomial, differences, scaling and blending | Pipeline and word lengths |
-| ADC interface | Capture digitized EMG samples | ADC selection, protocol, rate and resolution |
-| EMG processing | Conditioning, envelope and activation detection | Filter coefficients, data widths, thresholds |
-| HDMI renderer | Waveform display and status graphics | Video mode, buffers, clock domains |
-
-### 8.4 Shared design conventions
-
-- Core audio clock: 100 MHz; synchronous sample updates via `sample_en`.
-- Reset signal: active high (`rst`); check reset semantics of each block in source.
-- DDS tuning word and phase: unsigned 32-bit; audio samples: signed 16-bit.
-- Mixer intermediate: at least signed 17-bit for two voices.
-- Changes to ports, data formats, waveform encodings, clocking, reset behavior, or pin assignments require a README update and teammate notification.
-- Final FSM state diagrams, per-module port tables, and timing diagrams should be added for stateful control, acquisition and audio protocols as implemented.
-
-## 9. Verification methodology and simulation results
-
-### 9.1 Methodology
-
-Verification proceeds from isolated modules to integrated subsystems. Behavioral simulation checks logical correctness using deterministic stimulus. Synthesis and implementation then assess mapping, timing and physical constraints. Hardware testing independently validates electrical behavior and system-level performance. A screenshot is supporting evidence, not a substitute for a reproducible testbench, expected result, and recorded outcome.
-
-Each experiment should record source commit, simulation top, Vivado version, parameters, stimulus, expected response, measured response, and pass/fail status. Use signed decimal or analog display for audio, hexadecimal for phase, and binary for one-bit control signals. Label waveform cursors and retain time units.
-
-### 9.2 Current simulation record
-
-The original five testbench stages were exercised on November 14. Day 5 adds ADSR, mixer, dual-voice and PWM tests in Vivado behavioral simulation. Day 5 mixer/PWM/integrated pass messages were confirmed by the operator; raw logs and screenshots remain to be committed.
-
-| ID | Simulation | Stimulus / expected result | Result |
-|---|---|---|---|
-| SIM-01 | Phase accumulator | Quarter-cycle increment; advance, wrap, hold, reset | Pass |
-| SIM-02 | DDS oscillator | Four waveform modes, tuning-word change and enable hold | Baseline pass; final reset not fully visible |
-| SIM-03 | Sample-enable generator | Divider 4; 10 ns pulses every 40 ns; reset suppression | Pass |
-| SIM-04 | Integrated single-voice synthesizer | Divider 2000; nominal 440 Hz sine and all four waveforms | Baseline pass |
-| SIM-05 | Waveform generator | Sweep phase for each waveform selection | Pass |
-| SIM-06 | ADSR envelope | Attack/decay/sustain/release, early release, enable hold, reset | Visual and cursor checks passed |
-| SIM-07 | Audio mixer | 12 signed addition, saturation, boundary and silence cases | 12/12 passed |
-| SIM-08 | Integrated dual voice | Independent gates, sine/square, amplitude scaling, saturation, reset; divider 4 | Passed before and after pipeline change |
-| SIM-09 | PWM | 0, 256, 512, 768, 1023 high cycles per 1024 | 5/5 passed |
-
-### 9.3 SIM-01: Phase accumulator
-
-**Purpose:** Verify the basic modulo accumulator independently from waveform generation.
-
-![SIM-01: Phase accumulator timing](docs/simulations/phase_accumulator.png)
-
-*Figure 4. Phase accumulator wraparound, disabled interval and reset.*
-
-| Measurement | Expected | Observed |
-|---|---|---|
-| Phase increment | `0x40000000` | `0x40000000` per enabled clock |
-| Wrap sequence | 0, quarter, half, three-quarter, 0 | `00000000`, `40000000`, `80000000`, `C0000000`, `00000000` |
-| Disabled phase change | 0 | Phase holds at `C0000000` |
-| Phase after reset | 0 | `00000000` |
-
-### 9.4 SIM-02 and SIM-05: DDS and waveform verification
-
-The standalone waveform generator and integrated DDS oscillator were tested with all four selector values. The DDS testbench uses an initial tuning word of `32'h01000000`, followed by `32'h02000000` to test frequency doubling. These correspond to 256 and 128 enabled samples per phase cycle. Its accelerated stimulus is not the final audio sample cadence.
-
-![SIM-05: Waveform generator](docs/simulations/waveform_generator.png)
-
-*Figure 5. Standalone waveform generator with all four selector values.*
-
-![SIM-02: DDS oscillator](docs/simulations/dds_oscillator.png)
-
-*Figure 6. DDS waveform selection, tuning-word change and enable hold.*
-
-| Test | Expected | Observed |
-|---|---|---|
-| Sine (00) | Periodic sinusoidal approximation | Correct shape |
-| Square (01) | Two-level periodic waveform | `0x7FFF` and `0x8000` verified in standalone digital display |
-| Triangle (10) | Alternating ascending/descending ramp | Correct shape |
-| Sawtooth (11) | Ramp with wrap discontinuity | Correct conventional sawtooth |
-| Frequency change | 2:1 frequency ratio | Waveform period approximately halves |
-| Enable deasserted | Phase holds; audio stable with unchanged controls | Audio remains constant |
-| DDS final reset | Phase initializes to zero | Not fully visible in captured DDS waveform; separate confirmation pending |
-
-Vivado analog waveform display can interpolate between changes in the square-wave output, making it appear triangular. Digital display is used to verify the actual two-level output. The current sawtooth is conventional, not the planned DPW extension.
-
-### 9.5 SIM-03: Sample-enable generator
-
-The reduced-divider testbench uses `CYCLES_PER_SAMPLE = 4` at a 100 MHz clock.
-
-![SIM-03: Sample enable timing](docs/simulations/sample_enable_generator.png)
-
-*Figure 10. Reduced-divider unit simulation.*
-
-| Measurement | Expected | Observed |
-|---|---|---|
-| Clock period | 10 ns | 10 ns |
-| Pulse interval | 40 ns | 40 ns |
-| Pulse width | 10 ns | 10 ns |
-| Reset suppression | Output low during reset | Output low |
-
-The above values are read from the displayed simulation timing. The full divider-2000 pulse spacing and width still require a dedicated zoomed capture. The actual assertion/console transcript has not been archived.
-
-### 9.6 SIM-04: Integrated single-voice synthesis
-
-| Parameter | Simulation setting |
+| Module(s) | Responsibility |
 |---|---|
-| Simulation top | `synth_top_tb` |
-| Design under test | `synth_top` |
-| System clock | 100 MHz |
-| `CYCLES_PER_SAMPLE` | 2000 |
-| Provisional sample rate | 50 kHz |
-| `phase_inc` | `32'd37795712` |
-| Original sine-only run | 10 ms |
-| Extended run | 40 ms, four 10 ms waveform intervals |
+| `rtl/sample_enable_generator.sv` | Periodic sample enable |
+| `rtl/note_lut.sv`, `rtl/phase_accumulator.sv` | Note tuning words and DDS phase |
+| `rtl/sine_lut.sv`, `rtl/waveform_generator.sv`, `rtl/dds_oscillator.sv` | Basic oscillators and DDS integration |
+| `rtl/dpw2_saw.sv`, `rtl/dpw4_saw.sv`, `rtl/hybrid_dpw_saw.sv` | Alias-suppressed oscillators |
+| `rtl/dpw2_gain_lut.sv`, `rtl/dpw4_gain_lut.sv` | Frequency-dependent normalization |
+| `rtl/piano_*.sv` | Piano harmonic synthesis and envelopes |
+| `rtl/guitar_delay_lut.sv`, `rtl/guitar_voice.sv` | Guitar physical modeling |
+| `rtl/drum_*.sv` | Kick, snare, hi-hat and percussion mixing |
+| `rtl/adsr_envelope.sv` | Sawtooth amplitude envelope |
+| `rtl/synth_voice.sv` | Instrument selection and gain balancing |
+| `rtl/synth_top.sv`, `rtl/audio_mixer.sv` | Two-voice audio core and mixing |
+| `rtl/audio_pwm.sv` | PWM conversion |
+| `rtl/manual_controls.sv`, `rtl/manual_synth_top.sv` | Switch synchronization, debouncing and bench control |
+| `rtl/urbana_audio_top.sv` | Standalone board-level audio wrapper |
+| `rtl/hdmi/` | Display rendering, status crossing, waveform capture and HDMI wrapper |
+| `constraints/urbana_audio.xdc` | Standalone board pin and clock constraints |
+| `constraints/hdmi_pins.xdc` | HDMI pin constraints |
 
-![SIM-04: Nominal 440 Hz sine](docs/simulations/synth_top_440Hz.png)
+## 7. Verification and spectral analysis
 
-*Figure 11. Integrated nominal 440 Hz sine output over 10 ms.*
+### 7.1 Verification strategy
 
-![SIM-04: All integrated waveforms](docs/simulations/synth_top_all_waveforms.png)
+Verification is staged from deterministic unit simulations to multi-instrument regression, spectral analysis, post-implementation timing and hardware listening. Accelerated unit simulations are useful for verifying logic but must not be interpreted as physical audio frequency measurements. The integrated instrument switching and multi-instrument regression tests use the actual 2,000-clock sample interval.
 
-*Figure 12. Extended simulation showing sine (0–10 ms), square (10–20 ms), triangle (20–30 ms), and sawtooth (30–40 ms). Phase continues across selector changes.*
-
-| Measurement or test | Expected | Observed |
-|---|---|---|
-| Sample-enable period | 20 us | Periodic enables visible; precise zoom pending |
-| Sample-enable pulse width | 10 ns | Dedicated zoom pending |
-| Audio waveform period | Approximately 2.273 ms | Approximately 2.3 ms visually |
-| Audio frequency | Approximately 440 Hz | Consistent with nominal 440 Hz; cursor measurement pending |
-| Cycles over 10 ms | Approximately 4.4 | Approximately 4.4 cycles |
-| Sine, triangle, sawtooth | Correct waveform shapes | Pass |
-| Square | +32767 and -32768 | Pass, separately confirmed by the team in digital display |
-| Waveform switching | Correct selected mode | All four modes demonstrated |
-
-Calculate a precision frequency measurement using cursor separation over K complete periods: `f_meas = K / delta_t`. Calculate percentage frequency error using `100 * abs(f_meas - f_target) / f_target`. These behavioral tests do not establish hardware audio playback, post-route timing closure, or DPW alias suppression.
-
-### 9.7 Additional verification matrix
-
-| Test | Expected behavior | Status |
-|---|---|---|
-| Zero and maximum tuning word | Defined modulo behavior; distinguish valid musical frequency range from stress test | Planned |
-| Rapid waveform or note selection | Defined transition without invalid output | Planned |
-| Gain and mixer arithmetic extremes | No unintended overflow or sign errors | Mixer passed; integrated gain checks passed |
-| DPW startup and reset | Defined delay-line initialization, no invalid division | Planned |
-| DPW fixed-point reference comparison | Agreement after pipeline alignment | Planned |
-| ADC protocol test | Correct frame/bit order, valid-sample timing | Planned |
-| EMG threshold boundary | Repeatable activation, controlled hysteresis if implemented | Planned |
-| HDMI display and clock crossing | Stable display, no incoherent waveform data | Planned |
-| Full system fallback | Manual operation works without EMG sensor | Standalone audio demonstrated; full system pending |
-
-## 10. FPGA implementation and design statistics
-
-### 10.1 Implementation procedure
-
-Vivado 2022.2 targets `xc7s50csga324-1`. The Day 5 board-level design top is `urbana_audio_top`; clock constraint is `create_clock -period 10.000 [get_ports clk]`. Synthesis, implementation, DRC and bitstream generation succeeded after fixing the PWM port mismatch and pipelining the multiplier. The report below distinguishes initial unpipelined utilization from final pipelined timing; final resource counts must be re-exported.
-
-### 10.2 Utilization and timing table
-
-| Resource | Initial unpipelined post-synthesis | Utilization |
-|---|---:|---:|
-| LUTs | 445 / 32,600 | 1.37% |
-| Flip-flops | 202 / 65,200 | 0.31% |
-| BRAM tiles | 0.5 / 75 (1 RAMB18E1) | 0.67% |
-| DSP48E1 | 2 / 120 | 1.67% |
-| Bonded I/O | 15 / 210 | 7.14% |
-| Global clock buffers | 1 / 32 | 3.13% |
-
-No latches or black boxes were reported. The final pipelined utilization and complete HDMI/EMG/DPW resource use have not yet been recorded.
-
-| Timing metric | Unpipelined post-synthesis | Unpipelined post-route | Pipelined post-route |
-|---|---:|---:|---:|
-| Clock period | 10 ns | 10 ns | 10 ns |
-| WNS | −2.642 ns | −1.769 ns | +1.936 ns |
-| TNS | −26.418 ns | −16.729 ns | 0 ns |
-| Setup failing endpoints | 10 | 10 | 0 |
-| WHS | +0.007 ns | +0.122 ns | +0.122 ns |
-| THS | 0 ns | 0 ns | 0 ns |
-| Hold failing endpoints | 0 | 0 | 0 |
-| Worst datapath delay | 12.490 ns | 11.718 ns | Not recorded |
-
-The initial critical path traversed waveform selection, DSP48 multiplication, carry-chain mixer/saturation and the PWM duty register. Placement/routing improved but did not close timing. Registering the multiplier product in both voices improved post-route WNS by 3.705 ns with one additional core clock of latency. Functional regression passed after adjusting the testbench sampling point. No clock constraint was relaxed.
-
-Post-pipeline internal timing passes with zero unconstrained internal endpoints. The timing report still lists 12 inputs without input delay (asynchronous controls/reset) and two outputs without output delay (PWM to analog circuitry). Review these interface-specific warnings rather than inventing synchronous I/O delays. DRC found zero errors and two DPIP-1 advisory warnings for unregistered DSP inputs. Bitstream generation finished with zero errors, zero critical warnings and two warnings. Additional DSP input pipelining is an available optimization but is not required for the current internal timing target.
-
-<!--
-![Synthesized design schematic](docs/figures/impl_01_synthesized_schematic.png)
-![Core utilization](docs/figures/impl_02_core_utilization.png)
-![Final timing summary](docs/figures/impl_03_final_timing.png)
--->
-
-*Figures 13–15 (reserved). Vivado design implementation evidence.*
-
-Raw reports should be retained under `docs/reports/`, including separate files for core-only and final-design reports. Timing figures must state whether they are post-synthesis or post-route and whether the design was constrained.
-
-## 11. Hardware testing and experimental results
-
-### 11.1 Staged hardware bring-up
-
-1. Verify board and clock/pin constraints, then establish a safe audio output path using known digital test samples.
-2. Demonstrate a single note and measure output frequency with an oscilloscope or suitable capture method.
-3. Verify manual controls, independent voices, mixing, amplitude behavior and audio playback.
-4. Integrate HDMI display and verify waveform/status updates while the synthesizer runs.
-5. Validate ADC and EMG processing using known non-body-connected electrical inputs.
-6. Integrate the sensor using approved electrical safety procedures and calibrate relaxed/contracted behavior.
-7. Measure end-to-end responsiveness, spectral behavior, and repeatability; rehearse fallback and final demonstration.
-
-### 11.2 Day 5 hardware results and final performance targets
-
-The first `urbana_audio_top.bit` was generated and programmed on November 15. The operator reported successful audible playback during the USB-powered, electrode-free bench session. This is qualitative confirmation only; exact headphone load, analog voltage, measured frequency, noise/distortion and every individual switch/waveform case are not yet documented. No EMG body-connected test was performed.
-
-| Measurement | Target / method | Measured result |
-|---|---|---|
-| Audio output frequency | Compare measured note against programmed frequency | Pending |
-| Audio sample rate | Confirm selected interface rate | Configured 50 kHz; physical measurement pending |
-| Dual-voice operation | Simultaneous independent voices | Integrated simulation passed; individual hardware checks pending |
-| Waveform selection | Four baseline waveforms | Simulation verified; exhaustive hardware check pending |
-| Audio clipping | Check full-scale and combined inputs | Digital saturation verified; analog clipping pending |
-| DPW alias suppression | Compare normalized spectra with naive sawtooth | Pending |
-| HDMI visualization | Stable live waveform and settings | Pending |
-| EMG activation | Repeated relaxed/contracted trials | Pending |
-| EMG-to-audio latency | <20 ms target; define trigger and output event | Pending |
-| LUT utilization | <60% target | Initial audio design 1.37%; final system pending |
-| FPGA timing closure | 100 MHz audio core | Pipelined audio baseline WNS +1.936 ns; final system pending |
-
-Archive oscilloscope traces, FFT plots, signal capture data, circuit photographs, final hardware wiring diagrams, and demonstration screenshots or video links. Record the measurement setup, instrument settings and commit for each result. Avoid storing personally identifying EMG data or participant images without appropriate consent.
-
-## 12. Design challenges and engineering decisions
-
-| Issue / decision | Rationale / resolution | Current status |
-|---|---|---|
-| Audio-first development | Separates synthesizer functionality from sensor acquisition and improves debugging reliability | Adopted |
-| Single core clock and sample enable | Avoids unnecessary internally generated audio clocks | Adopted |
-| 32-bit DDS phase | Provides fine frequency resolution with simple modulo arithmetic | Adopted |
-| Signed 16-bit samples | Standardized internal representation for waveform processing and mixing | Adopted |
-| 17-bit mixer intermediate | Prevents immediate overflow; saturates to 16 bits | Implemented and verified |
-| Vivado source/testbench naming issue | DDS simulation initially failed elaboration due to module/source association; simulation setup corrected | Resolved |
-| VS Code/Vivado duplicate source path | Edited testbench was not the file referenced by Vivado; corrected the workspace to the active project folder | Resolved; extended simulation runs for 40 ms |
-| 50 kHz audio sample rate | Divider 2000; PWM carrier independently runs at 97.65625 kHz | Baseline implemented; measured analog performance pending |
-| Setup timing violation | Initial post-route WNS −1.769 ns; registered DSP multiplication result | Resolved: +1.936 ns WNS; 10 ns extra latency |
-| PWM port mismatch | Removed nonexistent sample_en connection from PWM instance | Resolved |
-| DSP input pipeline advisory | Two DPIP-1 warnings; internal timing passes with output register | Documented; further optimization optional |
-| Manual stereo output | Same mono PWM drives both jack channels | Implemented; no master attenuation |
-| Aliasing in discontinuous waveforms | Investigate DPW2/DPW4 while retaining conventional generator | Approved; implementation pending |
-| HDMI integration | Mandatory graphical interface; isolate video-specific clocking | Open |
-| EMG signal noise and variability | Plan digital conditioning, calibration and threshold control | Open |
-
-For significant bugs, open a GitHub issue with the failing stimulus, waveform/log, expected behavior, diagnosis, fix commit and regression test. Document unsuccessful engineering approaches when they materially explain the final design.
-
-## 13. Development progress and milestones
-
-### 13.1 Engineering log
-
-| Date | Work performed | Evidence / next action |
-|---|---|---|
-| Nov 9 | Initial project proposal developed/submitted | Preserve submitted proposal and professor feedback privately as permitted |
-| Nov 10 | Vivado project created; source directories and core numerical formats established; initial phase-accumulator work | Commit original RTL and testbench |
-| Nov 11–12 | RTL editing workflow established; phase-accumulator testing and basic DDS integration | Archive SIM-01/SIM-02 |
-| Nov 12 | Professor feedback addressed; hybrid DPW research extension approved | Preserve updated proposal and reference paper citation |
-| Nov 13 | DDS simulation source naming issue resolved; sample-enable generator and single-voice `synth_top` integrated; nominal 440 Hz behavioral simulation run | Archive SIM-03/SIM-04 and measure waveform cursors |
-| Nov 14 | Established repository; verified baseline phase, sample timing, waveform generation, DDS and integrated single-voice synthesis; extended testbench to 40 ms and resolved VS Code/Vivado duplicate-source path issue; implemented 88-note LUT and manual controls | Six simulation screenshots collected; precise frequency/timing measurements pending |
-| Nov 15 (Day 5) | Implemented ADSR, dual voices, signed saturation, PWM, manual wrapper and board constraints; passed mixer/PWM/integrated tests; diagnosed setup failure and achieved timing closure through pipelining; generated first bitstream and heard physical audio | WNS −1.769 to +1.936 ns; DRC 0 errors; audible playback reported; archive source, reports, screenshots and demo evidence |
-
-### 13.2 Planned milestones
-
-| Milestone | Target date / period | Deliverable |
-|---|---|---|
-| Mid-project checkpoint | Nov 20 | Demonstrable synthesizer progress and documented evidence |
-| DPW reference/fixed-point design | Nov 21–24 | Model and numerical architecture |
-| DPW RTL and unit verification | Nov 25–29 | Tested waveform datapath |
-| Research / synth integration | Nov 30–Dec 4 | Integrated waveform design; graphical and audio progress |
-| EMG and final system integration | Dec 5–11 | Full demonstration and measured system behavior |
-| Final hardware demo | Dec 11 | Functional system, including required graphical interface |
-| Final written report | Dec 16 | Final results, figures, source documentation and reflection |
-
-These dates reflect the working project plan; use the course's official schedule if it changes. Baseline audio, controls and mandatory graphical interface work must proceed in parallel with the research schedule rather than being deferred until the DPW extension is finished.
-
-### 13.3 Completion checklist
-
-- [x] Define architecture and numerical conventions.
-- [x] Create Vivado project and organize RTL/testbenches.
-- [x] Develop foundational DDS, sample-enable and single-voice integration.
-- [x] Adopt professor-approved DPW research direction.
-- [x] Verify all four baseline waveforms through the integrated single-voice synthesizer.
-- [x] Collect six simulation screenshots locally.
-- [ ] Archive screenshots and revised testbench in GitHub; quantify the 440 Hz test with cursors.
-- [ ] Commit reproducible RTL and testbenches.
-- [x] Establish baseline audio hardware and physical pin constraints.
-- [x] Complete manual controls, second voice, ADSR and mixer.
-- [x] Verify PWM and integrated dual-voice simulation.
-- [x] Achieve 100 MHz internal timing closure and generate first bitstream.
-- [x] Demonstrate audible audio output on hardware.
-- [ ] Measure actual output frequency, amplitude, analog clipping and all control cases.
-- [ ] Implement and verify mandatory HDMI interface and HEX feedback.
-- [ ] Implement and characterize hybrid DPW waveform synthesis.
-- [ ] Finalize ADC and EMG processing.
-- [ ] Integrate and verify muscle-controlled operation.
-- [ ] Record final utilization, timing, hardware performance and demo evidence.
-- [ ] Finalize report and confirm both team members can explain and reproduce the design.
-
-## 14. Repository organization and reproduction
-
-### 14.1 Recommended repository structure
-
-```text
-FPGA_Synthesizer/
-├── README.md
-├── .gitignore
-├── rtl/                     # Synthesizable SystemVerilog
-├── tb/                      # Simulation testbenches
-├── constraints/             # Board and timing XDC files
-├── scripts/                 # Optional Vivado recreation and analysis scripts
-├── models/                  # DPW / fixed-point reference models
-└── docs/
-    ├── simulations/         # Day 4 behavioral simulation screenshots
-    ├── figures/             # Additional diagrams and hardware photographs
-    ├── reports/             # Vivado reports and simulation transcripts
-    ├── data/                # Numeric sample captures and FFT/measurement data
-    └── decisions/           # Interface and hardware selection records
-```
-
-The tree is a recommended organization, not a claim that every directory already exists. Preserve the actual source paths or update Vivado references when reorganizing. Do not commit entire generated Vivado project caches or simulation working directories. Keep the sources, constraints, testbenches, and any IP configuration and initialization files necessary to reproduce the design. A relative-path Vivado project recreation Tcl script should eventually be included; a `.xpr` alone may not be portable. Add required course-provided IP only when redistribution is authorized.
-
-### 14.2 Reproducing current behavioral simulation
-
-1. Clone the repository and open the actual RTL workspace in VS Code.
-2. In Vivado 2022.2, open the existing project or create an RTL project with part `xc7s50csga324-1`.
-3. Add files in `rtl/` as Design Sources and `tb/` as Simulation Sources. Retain the SystemVerilog file type.
-4. Set `synth_top` as the current **design** top for integrated core synthesis; select the desired testbench as the **simulation** top.
-5. Update compile order. Check that the referenced RTL hierarchy appears and no source is missing.
-6. Run behavioral simulation and compare results with Section 9. The current dual-voice `synth_top_tb` uses divider 4 and runs to roughly 209 µs (accelerated, not real-time note frequency). It checks gains, scaled samples and saturated sum and prints ALL SYNTHESIZER TESTS PASSED. Earlier single-voice tests ran for 10/40 ms and remain historical.
-
-Example Tcl commands for an existing project with files already added:
-
-```tcl
-set_property top synth_top [get_filesets sources_1]
-set_property top synth_top_tb [get_filesets sim_1]
-update_compile_order -fileset sources_1
-update_compile_order -fileset sim_1
-launch_simulation
-run all
-```
-
-Close an already running simulation before switching the simulation top. If the testbench has no terminating `$finish`, use a bounded run instead of `run all`. Unit-level simulation tops should be selected individually. For hardware, close simulation, add the board wrapper and its XDC (disable incompatible old constraints), set the design top to `urbana_audio_top`, run synthesis and implementation, review timing and DRC, then generate `urbana_audio_top.bit`. Program via Hardware Manager. With gates off, connect appropriate audio equipment at low volume after checking compatibility. SW4/SW5 select note index 48; SW9 enables the first voice; SW10 enables the octave-above second voice. Do not connect body electrodes during this bench test.
-
-### 14.3 Evidence archive manifest
-
-The six Day 4 simulation screenshots were collected locally under `docs/simulations/`. The README links use those filenames; they will resolve on GitHub after the evidence is pushed.
-
-| File | Contents / status |
+| Test / subsystem | Result |
 |---|---|
-| `docs/simulations/phase_accumulator.png` | Phase increment, wrap, enable hold and reset |
-| `docs/simulations/sample_enable_generator.png` | Divider-4 clock, pulse interval and width |
-| `docs/simulations/waveform_generator.png` | Four standalone waveform selections |
-| `docs/simulations/dds_oscillator.png` | Four DDS waveforms, frequency doubling, enable hold |
-| `docs/simulations/synth_top_440Hz.png` | Original 10 ms integrated sine simulation |
-| `docs/simulations/synth_top_all_waveforms.png` | Extended 40 ms integrated waveform simulation |
-| `docs/figures/sim_04b_synth_sample_timing.png` | Pending: zoom of full-divider enable interval and pulse width |
-| `docs/figures/project_sources.png` | Pending: Vivado Sources hierarchy, design top and FPGA part |
-| `docs/reports/sim_03_sample_enable.txt` | Pending: actual testbench console transcript |
-| `docs/reports/sim_04_synth_top.txt` | Pending: simulation configuration, transcript and cursor measurements |
-| `docs/figures/impl_01_synthesized_schematic.png` | Future: core synthesized schematic |
-| `docs/figures/impl_02_core_utilization.png` | Future: core utilization |
-| `docs/reports/core_utilization.rpt`, `core_timing_summary.rpt` | Future: core reports and constraint status |
-| `docs/figures/impl_03_final_timing.png` | Future: final post-route timing |
-| `docs/reports/final_utilization.rpt`, `final_timing_summary.rpt`, `final_drc.rpt` | Future: final implementation reports |
-| `docs/simulations/adsr_envelope.png`, `audio_mixer.png`, `dual_voice_synthesizer.png`, `audio_pwm.png` | Day 5 waveform evidence; proposed archive paths, not yet verified in repository |
-| `docs/reports/day5_unpipelined_utilization.rpt`, `day5_unpipelined_timing.rpt`, `day5_pipelined_timing.rpt`, `day5_drc.rpt` | Day 5 comparison evidence; export/archive pending |
-| Day 5 hardware demo video | Record/archive when available |
+| Phase accumulator, sample enable, conventional waveform generator and DDS | Baseline passes |
+| Note LUT, manual controls and ADSR | Baseline passes |
+| Original audio mixer and PWM | Historical unit passes (12/12 mixer, 5/5 PWM) |
+| DPW2 / DPW4 / hybrid DPW | Hybrid regression passed |
+| `piano_oscillator_tb` | 19,584 samples; all tests passed |
+| `piano_envelope_tb`, `piano_voice_tb`, `piano_polyphony_tb` | Passed |
+| `guitar_voice_tb` | Passed |
+| `drum_engines_tb`, `drum_voice_tb` | Passed |
+| `instrument_switching_tb` | Passed before and after final gain changes |
+| `multi_instrument_tb` | All 28 tests passed before gain changes; rerun passed after gain changes |
 
-Also preserve each existing testbench and any waveform configuration (`.wcfg`) that helps reproduce the views. If practical, save compact numeric sample exports (CSV) for later plotting. Do not commit giant binary simulation databases, personal absolute paths, or screenshots containing credentials. Uncomment figure links only once the corresponding files exist.
+The original `synth_top_tb` represents an earlier DDS-only interface and is not the current integrated regression. Likewise, early mixer tests were performed against the former saturating-addition design, not the current averaging implementation. Use the multi-instrument testbench for current mixer arithmetic verification.
 
-To export reports after opening a synthesized design in Vivado, create `docs/reports` relative to the actual repository root and run the following in the Tcl console (replace the example path with your repository's real absolute path):
+### 7.2 Piano spectral characterization (December 3)
 
-```tcl
-set report_dir {C:/path/to/FPGA_Synthesizer/docs/reports}
-file mkdir $report_dir
-report_utilization -file [file join $report_dir core_utilization.rpt]
-report_timing_summary -file [file join $report_dir core_timing_summary.rpt]
-```
+The oscillator behavioral test covered all 88 notes, zero gain, gain snapshot/clamping, independent harmonic gains, 24-cycle latency and C8 sixth-harmonic suppression. XSim samples were interpreted at 50 kHz and analyzed using a Blackman window, coherent-gain correction and zero-padding to 262,144 FFT points. Zero-padding interpolates the spectrum; it does not increase underlying frequency resolution.
 
-The timing report is useful for preliminary review, but is not proof of 100 MHz closure unless the core clock and relevant paths are properly constrained. Save post-route reports with separate `final_` names when the complete board design is implemented.
-
-### 14.4 Collaboration workflow
-
-- Keep the repository private unless course staff explicitly permit public sharing of project and course-provided materials.
-- Use GitHub Issues for tasks, hardware questions, bugs and interface decisions; use pull requests for reviewing and merging changes.
-- Maintain a stable `main` branch and create feature branches for independent subsystems. Both members can edit RTL and documentation; the teammate without Vivado should not be assigned independent Vivado synthesis or hardware validation.
-- Include a descriptive commit message, relevant test evidence, and any interface changes in every meaningful development milestone.
-- Use this README as the report's source of truth. Update the relevant module description, figure, results table and status when a feature is verified. Do not rely on chat messages as the only record of decisions.
-- Identify each member's actual contributions, reused code/IP and external references before the final report. Record assistance and attribution according to course policy.
-
-Suggested initial issue labels: `rtl`, `verification`, `hardware`, `hdmi`, `emg`, `research`, `documentation`, `blocked`.
-
-## 15. Conclusion and future work
-
-By November 15 the standalone dual-voice synthesizer has progressed from behavioral simulation to an audible FPGA hardware demonstration. The design uses two DDS oscillators, per-voice ADSR, signed saturating mixing and a 10-bit PWM audio path. The critical-path optimization improved post-route WNS from −1.769 ns to +1.936 ns at 100 MHz, with no setup or hold violations. Initial unpipelined resource use was 445 LUTs and two DSP slices; final pipelined utilization remains to be measured. These are baseline audio results, not full-system signoff.
-
-Next steps include quantitative hardware audio measurements, the teammate-owned mandatory HDMI graphical subsystem, hybrid DPW research, and safe EMG acquisition/control integration. The current manual audio mode remains the fallback demonstration. Preserve the distinction between operator-confirmed playback, measured implementation reports, and unverified final performance.
-
-## 16. References
-
-1. V. Välimäki, J. Nam, J. O. Smith, and J. S. Abel, “Alias-Suppressed Oscillators Based on Differentiated Polynomial Waveforms,” *IEEE Transactions on Audio, Speech, and Language Processing*, 2010. [Reference paper](https://mac.kaist.ac.kr/pubs/ValimakiNamSmithAbel-taslp2010.pdf).
-2. Real Digital, *Urbana Board Reference Manual*. [Board documentation](https://www.realdigital.org/doc/496fed57c6b275735fe24c85de5718c2).
-3. University of Illinois Urbana-Champaign, ECE 385 final project instructions, proposal template, and applicable HDMI lab materials, Fall 2026. Course-provided materials; cite specific versions and reused modules in the final submission.
-4. AMD/Xilinx, *Vivado Design Suite 2022.2 documentation*. [Documentation portal](https://docs.amd.com/).
-5. MyoWare 2.0 sensor and selected ADC/audio hardware documentation. Add exact manufacturer links and revision numbers once the hardware is finalized.
-
-## Piano DSP verification: December 3, 2026
-
-The current project direction is a keyboard-controlled FPGA music workstation; EMG has been removed from scope with TA approval. Earlier README sections describe the historical baseline. Hybrid DPW and HDMI have been demonstrated; the new six-harmonic piano oscillator is in isolated audio-project verification, not yet integrated into the final design.
-
-The behavioral testbench reported **ALL PIANO OSCILLATOR TESTS PASSED (19,584 samples)**, including all 88 notes, zero gain, gain snapshot/clamping, 24-cycle latency, independent harmonic gains and C8 sixth-harmonic suppression.
-
-### Blackman-window FFT results
-
-Actual XSim sample exports, interpreted at 50 kHz. Blackman coherent-gain correction, zero-padded to 262,144 FFT points; amplitudes referenced to the nominal 15,000-count fundamental. Zero padding interpolates the spectrum, not the underlying frequency resolution.
-
-| Note | Samples | Nominal pitch (Hz) | FFT peak (Hz) | Peak magnitude (counts) | Headroom (dBFS margin) |
+| Note | Samples | Nominal pitch (Hz) | FFT peak (Hz) | Peak magnitude (counts) | Headroom (dB) |
 |---|---:|---:|---:|---:|---:|
 | A0 | 8192 | 27.50 | 27.47 | 21445 | 3.68 |
 | A4 | 4096 | 440.00 | 440.03 | 21445 | 3.68 |
@@ -838,7 +316,7 @@ Actual XSim sample exports, interpreted at 50 kHz. Blackman coherent-gain correc
 | H5 | 1200 | 1200.15 | 1199.60 | 1200.52 |
 | H6 | 700 | 699.86 | 699.35 | Suppressed |
 
-Harmonic amplitudes are evaluated at nominal harmonic frequencies using the full windowed captures. C8 H6 would fold from approximately 25,116 Hz to 24,884 Hz; the residual at that alias frequency measures approximately -84.24 dBc. No clipping was observed in these single-oscillator captures. These are simulation results, not physical audio measurements. Timing closure, dual-voice integration, piano envelope and listening tests remain pending.
+C8 H6 would fold from approximately 25,116 Hz to 24,884 Hz. The residual at that alias frequency was approximately -84.24 dBc in the simulation capture. No clipping was observed in these single-oscillator captures. These are digital simulation results, not analog measurements.
 
 #### A0
 
@@ -852,204 +330,313 @@ Harmonic amplitudes are evaluated at nominal harmonic frequencies using the full
 
 ![C8 Blackman-window FFT](FPGA_Synthesizer/docs/results/piano_dsp/piano_C8_fft.svg)
 
-The SVG figures are vector replots of the actual capture spectra, peak-pooled into 600 display bins and quantized to approximately 1.67 dB per display step; the tables use full-resolution numerical measurements. Original high-resolution PNG plots are retained separately in the local evidence archive.
+The SVG figures are vector replots of the actual spectra, peak-pooled into 600 display bins and quantized to approximately 1.67 dB per display step. The tables use full-resolution numerical measurements.
 
-See [piano DSP bring-up documentation](FPGA_Synthesizer/docs/piano_dsp.md).
+See [piano DSP bring-up documentation](FPGA_Synthesizer/docs/piano_dsp.md) and the [piano envelope demonstration WAV](docs/dsp/piano_envelope_demo.wav).
 
+### 7.3 Guitar and percussion characterization (December 5)
 
-## Multi-Instrument DSP Development: December 5, 2026
-
-### Project Direction
-
-The project is now a keyboard-controlled FPGA music workstation
-featuring piano, guitar, percussion and alias-suppressed
-waveform synthesis.
-
-DSP development and verification are performed in the standalone
-audio project before integration with HDMI and keyboard controls.
-
-### System Specifications
-
-| Parameter | Value |
-|---|---|
-| FPGA | Spartan-7 |
-| System clock | 100 MHz |
-| Sampling frequency | 50 kHz |
-| Audio resolution | Signed 16-bit |
-| DDS phase resolution | 32-bit |
-| Voice count | 2 |
-| Note range | 88 notes |
-| Audio output | PWM |
-| Implementation language | SystemVerilog |
-
-### Instrument Architecture
-
-| Mode | Instrument | DSP Technique |
-|---|---|---|
-| 00 | Piano | Six-harmonic additive synthesis |
-| 01 | Guitar | Karplus-Strong string modeling |
-| 10 | Drums | Filtered noise and damped DDS |
-| 11 | Synthesizer | Hybrid DPW2/DPW4 |
-
-### Piano Synthesis
-
-- Six independently weighted harmonics.
-- Exponential harmonic amplitude envelopes.
-- Frequency-dependent harmonic suppression.
-- Nyquist-aware anti-aliasing.
-- Independent voice attack and release.
-- Dual-voice piano polyphony verified.
-
-### Guitar Synthesis
-
-- Karplus-Strong feedback delay architecture.
-- 2048 x 16-bit delay memory per voice.
-- 12-bit fractional delay interpolation.
-- Combined sinusoidal and LFSR excitation.
-- Low-pass feedback filtering.
-- Note-dependent damping.
-- First-order digital DC-blocking filter.
-- Pipelined fixed-point arithmetic.
-
-The revised guitar engine improves fundamental strength,
-sustain and digital headroom relative to the initial
-noise-excited implementation.
-
-### Percussion Synthesis
-
-| Drum | Synthesis Method |
-|---|---|
-| Kick | 150 Hz to 48 Hz DDS frequency sweep |
-| Snare | 180 Hz resonance and filtered noise |
-| Hi-hat | High-pass FIR filtered LFSR noise |
-
-Features include:
-
-- Independent exponential amplitude envelopes.
-- One-shot triggering.
-- Held-key retrigger prevention.
-- Overlapping percussion sounds.
-- Sample-valid synchronization.
-- Extended-precision mixing and saturation.
-
-### Drum Note Mapping
-
-| Note | Index | Drum |
-|---|---|---|
-| C4 | 39 | Kick |
-| D4 | 41 | Snare |
-| E4 | 43 | Hi-hat |
-
-### New RTL Modules
-
-- guitar_delay_lut.sv
-- guitar_voice.sv
-- drum_kick.sv
-- drum_snare.sv
-- drum_hihat.sv
-- drum_voice.sv
-
-The existing synth_voice.sv module has been extended
-to support all four instrument modes.
-
-### Functional Verification
-
-| Testbench | Result | Errors |
-|---|---|---:|
-| piano_polyphony_tb | PASS | 0 |
-| guitar_voice_tb | PASS | 0 |
-| drum_engines_tb | PASS | 0 |
-| drum_voice_tb | PASS | 0 |
-| instrument_switching_tb | PASS | 0 |
-
-Instrument switching was verified using the actual
-2000-clock audio sample interval.
-
-### Measured Audio Simulation Results
-
-| Parameter | Result |
+| Parameter | Simulation result |
 |---|---:|
-| Guitar V1 peak amplitude | 16347 |
-| Guitar V2 peak amplitude | 12691 |
+| Guitar V1 peak | 16,347 counts |
+| Guitar V2 peak | 12,691 counts |
 | Guitar V2 headroom | 8.24 dB |
-| Kick peak amplitude | 13433 |
-| Snare peak amplitude | 8713 |
-| Hi-hat peak amplitude | 7401 |
-| Percussion mixer peak | 7077 |
+| Kick engine peak | 13,433 counts |
+| Snare engine peak | 8,713 counts |
+| Hi-hat engine peak | 7,401 counts |
+| Percussion mixer peak | 7,077 counts |
 | Percussion mixer headroom | 13.31 dB |
-| Overlapping percussion samples | 4050 |
-| Integrated single-voice peak | 30630 |
+| Overlapping percussion samples | 4,050 |
+| Integrated single-voice peak (before balancing) | 30,630 counts |
 
-Blackman-window FFT analysis was used to evaluate
-frequency content, harmonic behavior and decay.
+These values represent the December 5 test configurations, before the final instrument output gain changes. Blackman-window FFT analysis was used to evaluate frequency content and decay.
 
-### Post-Implementation Timing Results
+### 7.4 Dual-voice regression (December 6, before gain balancing)
 
-Design top: urbana_audio_top
+All 16 ordered combinations of the four instruments passed at the actual audio sample rate. The testbench checks reset silence, inactive voice silence, simultaneous output activity, unknown values, signed mixer arithmetic and rail hits.
 
-| Parameter | Result |
-|---|---:|
-| Clock frequency | 100 MHz |
-| Worst negative slack | +0.316 ns |
-| Worst hold slack | +0.013 ns |
-| Worst pulse width slack | +4.500 ns |
-| Total negative slack | 0 ns |
-| Total hold slack | 0 ns |
-| Failing timing endpoints | 0 |
+The following matrix records peak absolute mixed-sample magnitudes in counts. Voice 1 uses A4 and voice 2 uses E5 for melodic modes; percussion uses kick and snare respectively. The measurement includes the single-voice lead-in.
 
-All user-specified timing constraints are met.
+| Voice 1 / Voice 2 | Piano | Guitar | Drums | DPW |
+|---|---:|---:|---:|---:|
+| Piano | 20,168 | 14,950 | 11,714 | 18,333 |
+| Guitar | 14,781 | 9,045 | 5,988 | 19,389 |
+| Drums | 12,516 | 8,175 | 3,890 | 15,934 |
+| DPW | 17,207 | 17,254 | 16,188 | 28,562 |
 
-### FPGA Resource Utilization
+All 16 combinations passed with zero errors and zero observed full-scale rail hits. The largest peak in this matrix was 28,562 counts (1.19 dB headroom).
+
+### 7.5 Representative coherent-input stress tests (December 6, before gain balancing)
+
+Twelve additional tests triggered both voices simultaneously using the same instrument and note. Melodic instruments were tested at A0, A4 and C8; percussion was tested at its three assigned notes. Captures used 4,096 samples for A0 and 2,048 samples for the other cases.
+
+| Instrument | Note | Mixed peak (counts) | Headroom (dB) | Result |
+|---|---|---:|---:|---|
+| Piano | A0 | 21,097 | 3.82 | PASS |
+| Piano | A4 | 20,970 | 3.88 | PASS |
+| Piano | C8 | 21,343 | 3.72 | PASS |
+| Guitar | A0 | 12,691 | 8.24 | PASS |
+| Guitar | A4 | 11,910 | 8.79 | PASS |
+| Guitar | C8 | 11,483 | 9.11 | PASS |
+| Drums | C4 / Kick | 5,037 | 16.27 | PASS |
+| Drums | D4 / Snare | 3,255 | 20.06 | PASS |
+| Drums | E4 / Hi-hat | 2,697 | 21.69 | PASS |
+| DPW | A0 | 16,276 | 6.08 | PASS |
+| DPW | A4 | 30,223 | 0.70 | PASS |
+| DPW | C8 | 25,166 | 2.29 | PASS |
+
+Headroom is calculated as `20 * log10(32768 / peak)` dB. These are representative stress cases, not an exhaustive sweep of every note, overlap pattern or internal arithmetic stage.
+
+**Combined pre-balancing regression:** 28/28 passed, zero errors, zero observed rail hits, global peak 30,223 counts, minimum observed headroom 0.70 dB. The reported simulated duration was approximately 844.694 ms and XSim elapsed run time was 5 min 22 s.
+
+### 7.6 Final gain balancing regression
+
+Following the 2x drum and 0.5x DPW gain changes, both `instrument_switching_tb` and `multi_instrument_tb` were rerun and reported passing. The updated switching test verifies the new mode-dependent scaling. The multi-instrument regression includes all 28 cases and treats full-scale rail hits as a test failure.
+
+The final pass status is operator-confirmed. The detailed numerical post-balancing console transcript has not yet been archived, so the peak and headroom tables above remain explicitly labeled as pre-balancing results. Exact final peak amplitudes and final measured headroom are not inferred from those earlier numbers.
+
+## 8. Implementation results
+
+**Design top:** `urbana_audio_top`  
+**Target:** `xc7s50csga324-1`  
+**Clock constraint:** 10.000 ns (100 MHz)  
+**Configuration:** Standalone multi-instrument audio, after gain balancing, December 6.
+
+### 8.1 Post-implementation timing
+
+| Metric | December 5 | December 6 |
+|---|---:|---:|
+| Worst setup slack (WNS) | +0.316 ns | +0.463 ns |
+| Worst hold slack (WHS) | +0.013 ns | +0.029 ns |
+| Worst pulse width slack (WPWS) | +4.500 ns | +4.500 ns |
+| Total negative setup slack (TNS) | 0 ns | 0 ns |
+| Total negative hold slack (THS) | 0 ns | 0 ns |
+| Total pulse width negative slack | 0 ns | 0 ns |
+| Failing setup / hold / pulse width endpoints | 0 | 0 |
+
+The December 6 report covers 18,403 setup endpoints, 18,403 hold endpoints and 5,764 pulse-width endpoints. All user-specified timing constraints are met. Hold slack remains positive but tight (29 ps), so timing must be rechecked after integrating the keyboard and video logic.
+
+### 8.2 Resource utilization
 
 | Resource | Used | Available | Utilization |
 |---|---:|---:|---:|
-| LUTs | 5723 | 32600 | 17.56% |
-| Flip-flops | 5719 | 65200 | 8.77% |
-| Slices | 2064 | 8150 | 25.33% |
+| Slice LUTs | 5,974 | 32,600 | 18.33% |
+| Slice registers / flip-flops | 5,765 | 65,200 | 8.84% |
 | DSP48E1 | 40 | 120 | 33.33% |
-| BRAM tiles | 5.5 | 75 | 7.33% |
+| Block RAM tiles | 5.5 | 75 | 7.33% |
+| Bonded IOB | 15 | 210 | 7.14% |
+| BUFGCTRL | 1 | 32 | 3.13% |
 
-### Resource Cost of Percussion Integration
+The report shows 0 latches, 2 RAMB36E1 blocks and 7 RAMB18E1 blocks. The gain-balancing revision does not increase DSP or BRAM use.
 
-| Resource | Before | After |
-|---|---:|---:|
-| LUTs | 4537 | 5723 |
-| Flip-flops | 4772 | 5719 |
-| DSP blocks | 32 | 40 |
-| BRAM tiles | 4.5 | 5.5 |
-| Setup slack | 0.320 ns | 0.316 ns |
+| Development stage | LUTs | Flip-flops | DSP blocks | BRAM tiles |
+|---|---:|---:|---:|---:|
+| Before percussion integration | 4,537 | 4,772 | 32 | 4.5 |
+| December 5, percussion integrated | 5,723 | 5,719 | 40 | 5.5 |
+| December 6, final audio revision | 5,974 | 5,765 | 40 | 5.5 |
 
-### Development Workflow
+The resource figures come from the supplied Vivado utilization reports. The latest utilization report header identifying its netlist stage was not included in the screenshots; retain the full post-route report for final reproducibility. These counts describe the standalone audio build, not the completed workstation.
 
-- VS Code for RTL and testbench development.
-- Vivado XSim for behavioral verification.
-- Python for numerical and spectral analysis.
-- Vivado for synthesis and implementation.
-- Git feature branches for independent development.
-- Standalone audio verification before HDMI integration.
+### 8.3 Estimated on-chip power
 
-### Remaining Tasks
+| Metric | Vivado estimate |
+|---|---:|
+| Total on-chip power | 0.184 W |
+| Dynamic power | 0.111 W (61%) |
+| Device static power | 0.072 W (39%) |
+| Estimated junction temperature | 25.9 C |
+| Thermal margin | 59.1 C |
+| Effective thermal resistance | 4.9 C/W |
+| Confidence level | Low |
 
-- [x] Hybrid DPW synthesis
-- [x] Additive piano synthesis
-- [x] Piano polyphony verification
+| Dynamic power category | Estimated power |
+|---|---:|
+| DSP | 38 mW |
+| Signals | 27 mW |
+| Logic | 24 mW |
+| Clocks | 15 mW |
+| BRAM | 6 mW |
+| I/O | <1 mW |
+
+Numbers may not sum exactly because Vivado rounds the displayed values. These are low-confidence estimates derived from the implemented netlist and available activity assumptions, not measured board power. A representative switching-activity file or physical measurement would be needed for a stronger power claim.
+
+### 8.4 Methodology review
+
+The latest methodology report contains 19 `TIMING-18` warnings and no other violation type shown.
+
+| Warning group | Count | Engineering interpretation |
+|---|---:|---|
+| Missing input delay for reset | 1 | Asynchronous pushbutton; two-stage synchronization |
+| Missing input delay for `sw_i[15:0]` | 16 | Asynchronous controls; used inputs are synchronized, with note/mode debouncing |
+| Missing output delay for `audio_l` / `audio_r` | 2 | PWM drives analog audio circuitry, not an externally clocked digital receiver |
+
+These external timing-model warnings are distinct from internal setup or hold failures. No arbitrary synchronous I/O delays were added to silence the warnings. The warnings remain documented, not fixed or waived in the tool. Synchronizer paths, unused inputs and the final board-level constraints must be reviewed again during full-system integration.
+
+## 9. Hardware testing
+
+### 9.1 Standalone manual operation
+
+Program `urbana_audio_top` and connect compatible headphones or powered speakers to the Urbana audio jack, beginning with a low listening volume.
+
+| Switch | Function |
+|---|---|
+| SW0–6 | Note index (values above 87 clamped to C8) |
+| SW8–7 | Instrument selection |
+| SW9 | Voice 1 gate |
+| SW10 | Voice 2 gate |
+| SW11–15 | Unused in standalone audio wrapper |
+
+The manual wrapper assigns voice 2 one octave above voice 1, capped at C8, and uses the same instrument selection for both voices. Independent instruments and pitches are available at the `synth_top` interface for the final keyboard controller. In percussion mode, unsupported note indices do not trigger a drum; use voice 1 for the manual drum tests.
+
+With SW10 off and all unspecified switches off, select the note and instrument, allow the switch debouncer to settle, then toggle SW9 on:
+
+| Test sound | Switches ON (including gate) |
+|---|---|
+| Piano A4 | 4, 5, 9 |
+| Guitar A4 | 4, 5, 7, 9 |
+| Kick | 0, 1, 2, 5, 8, 9 |
+| Snare | 0, 3, 5, 8, 9 |
+| Hi-hat | 0, 1, 3, 5, 8, 9 |
+| DPW A4 | 4, 5, 7, 8, 9 |
+
+### 9.2 December 6 listening results
+
+- All four instrument modes were audible on the FPGA, including the kick, snare and hi-hat.
+- The initial sawtooth was perceived as the loudest mode and percussion as the quietest.
+- After the gain adjustments, the operator confirmed that the instruments sounded approximately equal in volume.
+- Note release and instrument transitions were subjectively acceptable; the abrupt transition was considered suitable for the intended application. No additional transition processing was introduced.
+- The original drum decay settings were retained.
+
+These are qualitative hardware listening results. No objective loudness, analog clipping, THD+N, acoustic frequency-response or end-to-end latency measurements are claimed. The 50 kHz rate is derived from the implemented clock divider rather than a physical measurement.
+
+## 10. Development history and engineering decisions
+
+| Date | Milestone |
+|---|---|
+| Nov 10–14 | Phase accumulator, sample-enable generator, conventional DDS, 88-note LUT and manual controls developed and tested. |
+| Nov 15 | Dual voices, ADSR, PWM and board-level audio established. First audible playback demonstrated. |
+| Nov 22–23 | Mixer headroom management and DPW2 implementation/normalization testing. |
+| Nov 28–Dec 3 | DPW4 and hybrid datapath pipelining, spectral testing and hybrid regression; HDMI bring-up demonstrated. |
+| Dec 3–5 | Six-harmonic piano, Karplus-Strong guitar and three percussion engines integrated; isolated and switching tests passed. |
+| Dec 6 | 28-case dual-voice regression, physical instrument testing, gain balancing, regression rerun, implementation and methodology review. |
+
+### Key engineering decisions
+
+| Decision | Rationale |
+|---|---|
+| Audio-first development | Isolate DSP correctness and establish a reliable manual fallback before full integration. |
+| Single core clock and periodic sample enable | Simplify clocking and exploit the available cycles between audio samples. |
+| Registered multiplication | Initial post-route WNS improved from -1.769 ns to +1.936 ns on the early DDS design, with one additional 10 ns pipeline cycle. The clock requirement was not relaxed. |
+| Hybrid DPW architecture | Use higher-order differentiation where useful while managing fixed-point precision and resource cost. |
+| Fixed two-voice averaging | Bound the mixer output without requiring a limiter or dynamic gain control. |
+| Shift-based instrument gain | Improve subjective balance without extra DSP blocks. |
+| Retain verified percussion decay and transition behavior | Avoid unnecessary changes close to demonstration. |
+| Freeze standalone DSP | Limit subsequent modifications to integration requirements and demonstrated bugs. |
+
+## 11. Repository and reproduction
+
+```text
+README.md
+FPGA_Synthesizer/
+  FPGA_Synthesizer.xpr
+  rtl/                  Audio DSP and board wrappers
+    hdmi/               Graphics, waveform and status display
+  tb/                   SystemVerilog testbenches and analysis helpers
+  constraints/          Audio and HDMI pin/clock assignments
+  docs/                 Piano DSP documentation and FFT figures
+    results/piano_dsp/
+docs/
+  dsp/                  Piano envelope audio example
+  hdmi/                 HDMI architecture and rendering evidence
+  simulations/          Historical simulation screenshots
+```
+
+The new `FPGA_Synthesizer/tb/multi_instrument_tb.sv` and final gain revisions are part of the December 6 local development milestone and should be committed together with this README.
+
+### 11.1 Behavioral simulation
+
+1. Open `FPGA_Synthesizer/FPGA_Synthesizer.xpr` in Vivado 2022.2, targeting `xc7s50csga324-1`.
+2. Confirm RTL and testbench references point to the active workspace edited in VS Code. Add the new testbench to Simulation Sources if necessary.
+3. Select the desired simulation top; use `instrument_switching_tb` and `multi_instrument_tb` for the final audio regression.
+4. Update compile order, run Behavioral Simulation and select Run All.
+5. Record the pass/fail summary and numerical results from the Tcl console.
+
+Example Tcl for a project with the relevant files already added and no simulation currently running:
+
+```tcl
+set_property top multi_instrument_tb [get_filesets sim_1]
+update_compile_order -fileset sources_1
+update_compile_order -fileset sim_1
+launch_simulation
+run all
+```
+
+### 11.2 Hardware build and report export
+
+Set `urbana_audio_top` as design top and use the standalone `constrs_1` constraints set for synthesis and implementation. Ensure incompatible constraints are disabled. Run synthesis, implementation, review timing and DRC, generate the bitstream and program the board using Hardware Manager.
+
+With the implemented design open, export the full evidence reports to a local directory (adjust the path to the actual workspace):
+
+```tcl
+set report_dir {C:/ECE385/FPGA_Synthesizer/docs/reports}
+file mkdir $report_dir
+report_timing_summary -file [file join $report_dir audio_final_timing.rpt]
+report_utilization -file [file join $report_dir audio_final_utilization.rpt]
+report_methodology -file [file join $report_dir audio_final_methodology.rpt]
+report_power -file [file join $report_dir audio_final_power.rpt]
+report_drc -file [file join $report_dir audio_final_drc.rpt]
+```
+
+### 11.3 Evidence and collaboration
+
+- [Phase accumulator simulation](docs/simulations/phase_accumulator.png)
+- [Sample-enable simulation](docs/simulations/sample_enable_generator.png)
+- [DDS simulation](docs/simulations/dds_oscillator.png)
+- [ADSR simulation](docs/simulations/adsr_envelope.png)
+- [PWM simulation](docs/simulations/audio_pwm.png)
+- [HDMI architecture](docs/hdmi/ARCHITECTURE.md)
+- [HDMI rendered frame simulation](docs/hdmi/frame_render_sim.png)
+
+These are existing repository evidence files, some from earlier revisions. Preserve the final console logs, implementation reports and hardware demo recordings separately with their source revision and test configuration.
+
+Develop audio changes on `piano-dsp`, coordinate the graphics and keyboard integration with the teammate, and merge into `main` after reviewing integration changes. Keep generated Vivado caches and large simulation databases out of source control. Preserve source RTL, testbenches, constraints, necessary IP configuration and reproducible analysis scripts. Respect course rules on code sharing, reused IP and attribution.
+
+## 12. Integration status and remaining work
+
+### Standalone DSP sign-off
+
+- [x] DDS and hybrid DPW waveform synthesis
+- [x] Additive piano and independent piano voice verification
 - [x] Karplus-Strong guitar synthesis
-- [x] Kick, snare and hi-hat synthesis
-- [x] Percussion mixing
-- [x] Instrument switching verification
-- [x] Audio-only timing closure
-- [ ] Full multi-instrument dual-voice regression
-- [ ] Combined mixer headroom verification
-- [ ] Timing and methodology warning review
-- [ ] Physical audio quality evaluation
-- [ ] Keyboard integration
-- [ ] Final HDMI and DSP integration
-- [ ] Final demonstration and project report
+- [x] Kick, snare and hi-hat synthesis and overlap handling
+- [x] All 16 instrument combinations and 12 representative stress tests
+- [x] Final gain balancing and simulation rerun
+- [x] Physical audio playback and subjective sound-quality checks
+- [x] 100 MHz standalone timing closure
+- [x] Resource, power and methodology review
 
-### Known Limitations
+### Full workstation integration
 
-- Hold timing margin is positive but tight at 13 ps.
-- Integrated single-voice headroom is approximately 0.59 dB.
-- Full dual-voice clipping performance remains unverified.
-- Guitar and percussion sound quality requires listening tests.
-- Final multi-instrument HDMI implementation remains pending.
+- [ ] Complete keyboard interface, key mapping and voice allocation (teammate)
+- [ ] Connect independent note, phase increment, instrument and gate inputs to `synth_top`
+- [ ] Verify keyboard note-off, retrigger, simultaneous notes and voice reassignment
+- [ ] Verify HDMI key highlighting and status information using actual keyboard input
+- [ ] Check audio-to-display sample timing and clock-domain crossings for every instrument
+- [ ] Rebuild combined board top with final constraints; rerun timing, utilization, DRC and methodology checks
+- [ ] Test the complete instrument selection and playback workflow on hardware
+- [ ] Rehearse a playable song and retain the manual-control fallback
+- [ ] Archive final numerical logs, report files and demonstration evidence
+- [ ] Complete final project report and demonstration
+
+### Known limitations
+
+The audio core supports two simultaneous voices, not unrestricted chord polyphony or a full digital audio workstation. Keyboard and display integration remain unverified for the final revision. The positive hold margin is small. The power estimate is low confidence. Representative digital regression and subjective listening do not establish exhaustive internal clipping freedom or objective audio fidelity. Post-balancing numerical capture results remain to be archived.
+
+**Current conclusion:** The standalone multi-instrument audio subsystem is ready for integration. The verified algorithms and gain settings should remain unchanged unless system integration identifies a specific problem. Final sign-off requires a successful combined keyboard, DSP and HDMI hardware demonstration.
+
+## 13. References
+
+1. V. Välimäki, J. Nam, J. O. Smith, and J. S. Abel, “Alias-Suppressed Oscillators Based on Differentiated Polynomial Waveforms,” *IEEE Transactions on Audio, Speech, and Language Processing*, 2010. [Reference paper](https://mac.kaist.ac.kr/pubs/ValimakiNamSmithAbel-taslp2010.pdf).
+2. Real Digital, *Urbana Board Reference Manual*. [Board documentation](https://www.realdigital.org/doc/496fed57c6b275735fe24c85de5718c2).
+3. University of Illinois Urbana-Champaign, ECE 385 final project instructions and applicable HDMI lab materials, Fall 2026.
+4. AMD/Xilinx, *Vivado Design Suite 2022.2 documentation*. [Documentation portal](https://docs.amd.com/).
