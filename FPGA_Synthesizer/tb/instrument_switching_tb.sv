@@ -17,7 +17,10 @@ module instrument_switching_tb;
     integer errors = 0;
     integer nonzero_count;
     integer peak = 0;
+    integer rail_hits = 0;
     integer kick_hits = 0;
+
+    integer instrument_peak [0:3];
 
     localparam integer SAMPLE_PERIOD = 2000;
 
@@ -39,7 +42,10 @@ module instrument_switching_tb;
         .audio_sample(audio_sample)
     );
 
+    // ==============================
     // Monitor drum trigger events
+    // ==============================
+
     always @(posedge clk) begin
         if (rst)
             kick_hits <= 0;
@@ -48,8 +54,10 @@ module instrument_switching_tb;
             kick_hits <= kick_hits + 1;
     end
 
-    // Generate samples at the real hardware rate.
-    // Call this task on a falling clock edge.
+    // ==============================
+    // Capture and verify audio sample
+    // ==============================
+
     task automatic get_sample;
 
         integer valid_count;
@@ -64,6 +72,7 @@ module instrument_switching_tb;
             sample_en = 0;
 
             case (waveform_sel)
+
                 2'b00:
                     if (dut.piano_valid)
                         valid_count++;
@@ -79,6 +88,7 @@ module instrument_switching_tb;
                 2'b11:
                     if (dut.sample_valid)
                         valid_count++;
+
             endcase
 
         end
@@ -93,16 +103,40 @@ module instrument_switching_tb;
         if (dut.output_mode !== waveform_sel)
             $fatal(1, "Instrument switching failed");
 
-        // Verify correct instrument routing
+        // Verify instrument routing and gain
+
         case (waveform_sel)
-            2'b00: expected_sample = dut.piano_sample;
-            2'b01: expected_sample = dut.guitar_sample;
-            2'b10: expected_sample = dut.drum_sample;
-            2'b11: expected_sample = dut.product >>> 15;
+
+            2'b00:
+                expected_sample = dut.piano_sample;
+
+            2'b01:
+                expected_sample = dut.guitar_sample;
+
+            2'b10:
+                expected_sample = dut.drum_sample <<< 1;
+
+            2'b11:
+                expected_sample = dut.product >>> 16;
+
+            default:
+                expected_sample = 16'sd0;
+
         endcase
 
         if (audio_sample !== expected_sample)
-            $fatal(1, "Instrument MUX mismatch");
+            $fatal(1, "Instrument gain or MUX mismatch");
+
+        // Confirm drum scaling remains safe
+
+        if (waveform_sel == 2'b10) begin
+
+            if ($signed(dut.drum_sample) > 16383 ||
+                $signed(dut.drum_sample) < -16384)
+
+                $fatal(1, "Drum gain overflow risk");
+
+        end
 
         magnitude = $signed(audio_sample);
 
@@ -112,7 +146,18 @@ module instrument_switching_tb;
         if (magnitude > peak)
             peak = magnitude;
 
+        if (magnitude > instrument_peak[waveform_sel])
+            instrument_peak[waveform_sel] = magnitude;
+
+        if (audio_sample == 16'sh7FFF ||
+            audio_sample == 16'sh8000)
+            rail_hits++;
+
     endtask
+
+    // ==============================
+    // Test result helper
+    // ==============================
 
     task automatic check(
         input logic condition,
@@ -122,11 +167,17 @@ module instrument_switching_tb;
         if (condition === 1'b1)
             $display("PASS: %s", test_name);
         else begin
+
             $display("FAIL: %s", test_name);
             errors++;
+
         end
 
     endtask
+
+    // ==============================
+    // Individual instrument test
+    // ==============================
 
     task automatic test_instrument(
         input logic [1:0] mode,
@@ -163,12 +214,20 @@ module instrument_switching_tb;
 
     endtask
 
+    // ==============================
+    // Main test sequence
+    // ==============================
+
     initial begin
+
+        for (int i = 0; i < 4; i++)
+            instrument_peak[i] = 0;
 
         repeat (10) @(negedge clk);
         rst = 0;
 
         // TEST 1: Initial silence
+
         repeat (16) begin
 
             get_sample();
@@ -181,21 +240,25 @@ module instrument_switching_tb;
         $display("PASS: Initial silence");
 
         // TEST 2: Piano
+
         test_instrument(
             2'b00, 7'd48, "Piano A4"
         );
 
         // TEST 3: Guitar
+
         test_instrument(
             2'b01, 7'd48, "Guitar A4"
         );
 
         // TEST 4: Maximum guitar delay
+
         test_instrument(
             2'b01, 7'd0, "Guitar A0 initialization"
         );
 
         // TEST 5: Kick drum
+
         test_instrument(
             2'b10, 7'd39, "Kick drum"
         );
@@ -204,21 +267,25 @@ module instrument_switching_tb;
               "Kick one-shot triggering");
 
         // TEST 6: Snare
+
         test_instrument(
             2'b10, 7'd41, "Snare drum"
         );
 
         // TEST 7: Hi-hat
+
         test_instrument(
             2'b10, 7'd43, "Hi-hat"
         );
 
         // TEST 8: Hybrid DPW
+
         test_instrument(
             2'b11, 7'd48, "Hybrid DPW"
         );
 
-        // TEST 9: Switch instruments with gate held
+        // TEST 9: Live instrument switching
+
         gate = 1;
         note_sel = 7'd39;
 
@@ -245,12 +312,42 @@ module instrument_switching_tb;
 
         gate = 0;
 
+        check(rail_hits == 0,
+              "No full-scale rail hits");
+
         $display("PASS: Sample timing");
         $display("PASS: Instrument MUX routing");
+        $display("PASS: Instrument gain scaling");
+
+        // ==============================
+        // Final report
+        // ==============================
 
         $display("==============================");
-        $display("Peak amplitude: %0d", peak);
+        $display("INSTRUMENT GAIN RESULTS");
+        $display("==============================");
+
+        $display("Piano peak  : %0d",
+                 instrument_peak[0]);
+
+        $display("Guitar peak : %0d",
+                 instrument_peak[1]);
+
+        $display("Drum peak   : %0d",
+                 instrument_peak[2]);
+
+        $display("DPW peak    : %0d",
+                 instrument_peak[3]);
+
+        $display("------------------------------");
+
+        $display("Global peak : %0d", peak);
+        $display("Rail hits   : %0d", rail_hits);
         $display("Total errors: %0d", errors);
+
+        if (peak > 0)
+            $display("Minimum headroom: %0.2f dB",
+                20.0 * $log10(32768.0 / peak));
 
         if (errors == 0)
             $display("ALL INSTRUMENT TESTS PASSED");

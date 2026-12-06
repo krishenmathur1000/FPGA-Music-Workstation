@@ -165,22 +165,41 @@ module synth_voice (
         end
     end
 
-    // Instrument output multiplexer
+    // ==============================
+    // Instrument output selection
+    // and fixed-point gain balancing
+    // ==============================
+    //
+    // Piano:  1.0x gain
+    // Guitar: 1.0x gain
+    // Drums:  2.0x gain (+6.02 dB)
+    // DPW:    0.5x gain (-6.02 dB)
+    //
+    // Drum voice is bounded to
+    // [-16384, 16383], so doubling
+    // cannot overflow signed 16-bit.
 
     always_comb begin
+
         case (output_mode)
 
-            2'b00: audio_sample = piano_sample;
+            2'b00:
+                audio_sample = piano_sample;
 
-            2'b01: audio_sample = guitar_sample;
+            2'b01:
+                audio_sample = guitar_sample;
 
-            2'b10: audio_sample = drum_sample;
+            2'b10:
+                audio_sample = drum_sample <<< 1;
 
-            2'b11: audio_sample = product >>> 15;
+            2'b11:
+                audio_sample = product >>> 16;
 
-            default: audio_sample = 16'sd0;
+            default:
+                audio_sample = 16'sd0;
 
         endcase
+
     end
 
 endmodule
