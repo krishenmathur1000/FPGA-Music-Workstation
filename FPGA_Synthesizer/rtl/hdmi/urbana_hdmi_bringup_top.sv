@@ -337,6 +337,12 @@ module urbana_hdmi_bringup_top #(
             8'd0, 8'd0, level2, level1
         }),
 
+        // both voices use the switch-selected instrument
+        .instrument(waveform_sel),
+        .voice_instr({
+            2'd0, 2'd0, waveform_sel, waveform_sel
+        }),
+
         .hdmi_tmds_clk_p(hdmi_tmds_clk_p),
         .hdmi_tmds_clk_n(hdmi_tmds_clk_n),
         .hdmi_tmds_data_p(hdmi_tmds_data_p),

@@ -1,12 +1,14 @@
-// status_text_tb.sv  (piano screen)
+// status_text_tb.sv  (keyboard workstation screen)
 // Self-checking test of status_text.
 //  1. For several status settings, reads the character chosen for every
-//     cell (cycle-0 logic) and compares whole rows with expected strings:
-//     title (octave, sustain, voice count), voice rows (note/frequency
-//     lookup, stages, idle voices, out-of-range note), C labels under the
-//     piano, and the static rows.
-//  2. Level bars: for each voice, the bar is filled for exactly `level`
-//     pixels, the track spans x 288..543, and nothing is filled when idle.
+//     cell (cycle-0 logic) and compares whole rows with expected strings
+//     (written from the column layout, not from the RTL): title
+//     (instrument, octave, sustain, voice count), the 2 voice rows (note /
+//     frequency lookup, drum names, stages, voice instrument, idle voices,
+//     out-of-range note), C labels under the piano, and the static rows.
+//  2. Level bars: for voices 1-2 the bar is filled for exactly `level`
+//     pixels, the track spans x 288..543, nothing is filled when idle;
+//     rows 6-7 (no voice) have no bar.
 //  3. Text pixel pipeline: text_on for a pixel equals the font_rom bit for
 //     that pixel's character two clocks later (rows 1..7).
 `timescale 1ns/1ps
@@ -23,6 +25,8 @@ module status_text_tb;
     logic [3:0][6:0] voice_note;
     logic [3:0][1:0] voice_stage;
     logic [3:0][7:0] voice_level;
+    logic [1:0]      instrument;
+    logic [3:0][1:0] voice_instr;
     logic            text_on, bar_track, bar_fill;
     logic [1:0]      text_color;
 
@@ -30,6 +34,7 @@ module status_text_tb;
         .pix_clk(pix_clk), .rst(rst), .drawX(drawX), .drawY(drawY),
         .octave(octave), .sustain(sustain),
         .voice_note(voice_note), .voice_stage(voice_stage), .voice_level(voice_level),
+        .instrument(instrument), .voice_instr(voice_instr),
         .text_on(text_on), .text_color(text_color),
         .bar_track(bar_track), .bar_fill(bar_fill)
     );
@@ -96,6 +101,7 @@ module status_text_tb;
     endtask
 
     integer x, y;
+    logic   t6, f6;
     logic [7:0] fdata;
     logic       exp_bit;
     logic [6:0] code_q [0:2];
@@ -104,38 +110,56 @@ module status_text_tb;
 
     initial begin
         // ---- 1. character generation ----
-        // C major chord, C4 = index 39, E4 = 43, G4 = 46
-        octave = 3'd4; sustain = 1'b0;
+        // C4 (39) on voice 1 (piano), E4 (43) on voice 2 (guitar)
+        octave = 3'd4; sustain = 1'b0; instrument = 2'b00;
         voice_note  = {7'd0,  7'd46, 7'd43, 7'd39};          // [3]..[0]
         voice_stage = {2'd0,  2'd1,  2'd2,  2'd2};
         voice_level = {8'd0,  8'd230, 8'd130, 8'd150};
+        voice_instr = {2'd0,  2'd0,  2'd1,  2'd0};
 
-        expect_row(1,  "  PIANO SYNTH                       OCTAVE 4    SUSTAIN OFF    VOICES 3/4");
-        expect_row(3,  "  #   NOTE   FREQUENCY   STAGE      LEVEL");
-        expect_row(4,  "  1   C4      261.63 Hz  DECAY");
-        expect_row(5,  "  2   E4      329.63 Hz  DECAY");
-        expect_row(6,  "  3   G4      392.00 Hz  ATTACK");
-        expect_row(7,  "  4   ---");
+        expect_row(1,  "  FPGA SYNTH PIANO                  OCTAVE 4    SUSTAIN OFF    VOICES 2/2");
+        expect_row(3,  "  #   NOTE   FREQUENCY   STAGE      LEVEL                             SOUND");
+        expect_row(4,  "  1   C4      261.63 Hz  DECAY                                        PIANO");
+        expect_row(5,  "  2   E4      329.63 Hz  DECAY                                        GUITAR");
+        expect_row(6,  "");
+        expect_row(7,  "");
         expect_row(9,  "  SCOPE: MIXED OUTPUT     12.8 ms / SCREEN    TRIGGER: RISING ZERO CROSSING");
-        expect_row(20, "  A-K PLAY    W E T Y U SHARPS    Z/X OCTAVE    SPACE SUSTAIN");
-        expect_row(25, "     W     E         T    Y     U");
+        expect_row(20, "  KEYS A-; W-P   Z/X OCTAVE   1 PIANO 2 GUITAR 3 DRUMS 4 SYNTH   SPACE SUSTAIN");
+        expect_row(25, "     W     E         T    Y     U         O    P");
         expect_row(27, "  C4                                  C5                                   C6");
-        expect_row(28, "   A    S    D    F     G    H    J    K");
+        expect_row(28, "   A    S    D    F     G    H    J    K     L    ;");
 
-        // extremes: top key C8, bottom key A0, release, out-of-range note,
-        // sustain on, octave 1
-        octave = 3'd1; sustain = 1'b1;
+        // extremes: top key C8, idle voice, sustain on, octave 1, drums selected
+        octave = 3'd1; sustain = 1'b1; instrument = 2'b10;
         voice_note  = {7'd100, 7'd0,  7'd87, 7'd40};
         voice_stage = {2'd2,   2'd3,  2'd1,  2'd0};
-        expect_row(1,  "  PIANO SYNTH                       OCTAVE 1    SUSTAIN  ON    VOICES 3/4");
+        voice_instr = {2'd0,   2'd0,  2'd3,  2'd0};
+        expect_row(1,  "  FPGA SYNTH DRUMS                  OCTAVE 1    SUSTAIN  ON    VOICES 1/2");
         expect_row(4,  "  1   ---");
-        expect_row(5,  "  2   C8     4186.01 Hz  ATTACK");
-        expect_row(6,  "  3   A0       27.50 Hz  RELEASE");
-        expect_row(7,  "  4   A0       27.50 Hz  DECAY");          // 100 > 87 -> A0
+        expect_row(5,  "  2   C8     4186.01 Hz  ATTACK                                       SYNTH");
         expect_row(27, "  C1                                  C2                                   C3");
 
-        voice_stage = '0;
-        expect_row(1,  "  PIANO SYNTH                       OCTAVE 1    SUSTAIN  ON    VOICES 0/4");
+        // drum voices: names instead of frequencies
+        voice_instr = {2'd0, 2'd0, 2'd2, 2'd2};
+        voice_note  = {7'd0, 7'd0, 7'd41, 7'd39};
+        voice_stage = {2'd0, 2'd0, 2'd3,  2'd2};
+        expect_row(4,  "  1   C4     KICK        DECAY                                        DRUMS");
+        expect_row(5,  "  2   D4     SNARE       RELEASE                                      DRUMS");
+        voice_note  = {7'd0, 7'd0, 7'd53, 7'd43};
+        voice_stage = {2'd0, 2'd0, 2'd2,  2'd1};
+        expect_row(4,  "  1   E4     HI-HAT      ATTACK                                       DRUMS");
+        expect_row(5,  "  2   D5     -           DECAY                                        DRUMS");
+
+        // out-of-range note shows A0 (what note_lut plays)
+        voice_instr = '0;
+        voice_note  = {7'd0, 7'd0, 7'd0, 7'd100};
+        voice_stage = {2'd0, 2'd0, 2'd0, 2'd2};
+        expect_row(4,  "  1   A0       27.50 Hz  DECAY                                        PIANO");
+
+        instrument = 2'b11; voice_stage = '0;
+        expect_row(1,  "  FPGA SYNTH SYNTH                  OCTAVE 1    SUSTAIN  ON    VOICES 0/2");
+        instrument = 2'b01; octave = 3'd6; sustain = 1'b0; voice_stage = {2'd0, 2'd0, 2'd0, 2'd1};
+        expect_row(1,  "  FPGA SYNTH GUITAR                 OCTAVE 6    SUSTAIN OFF    VOICES 1/2");
 
         // ---- 2. level bars ----
         @(negedge pix_clk) rst = 0;
@@ -144,8 +168,16 @@ module status_text_tb;
         voice_level = {8'd77, 8'd255, 8'd1, 8'd150};
         check_bar(0, 150, 1);
         check_bar(1, 1,   1);
-        check_bar(2, 255, 1);
-        check_bar(3, 77,  0);       // idle voice: level ignored
+        voice_level = {8'd77, 8'd255, 8'd255, 8'd150};
+        check_bar(1, 255, 1);
+        voice_stage = {2'd0,  2'd1,  2'd0,  2'd3};
+        check_bar(1, 255, 0);       // idle voice: level ignored
+        // rows 6-7 have no voice and no bar
+        for (x = 280; x < 552; x += 7) begin
+            bar_at(x, 6 * 16 + 7, t6, f6); if (t6 || f6) err($sformatf("bar on row 6 at x=%0d", x));
+            bar_at(x, 7 * 16 + 7, t6, f6); if (t6 || f6) err($sformatf("bar on row 7 at x=%0d", x));
+        end
+        $display("rows 6-7: no bars");
 
         // ---- 3. pixel pipeline (2 cycles) over rows 1..7, all columns ----
         octave = 3'd4; sustain = 1'b0;

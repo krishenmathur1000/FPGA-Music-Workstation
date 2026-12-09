@@ -66,6 +66,7 @@ module frame_render_tb;
         .voice_note({7'd0, 7'd46, 7'd43, 7'd39}),
         .voice_stage({2'd0, 2'd1, 2'd2, 2'd2}),
         .voice_level({8'd0, 8'd230, 8'd130, 8'd150}),
+        .instrument(2'b00), .voice_instr('0),
         .pix_clk(pix_clk), .pix_rst(pix_rst),
         .red(red), .green(green), .blue(blue),
         .hsync(hsync), .vsync(vsync), .vde(vde)
@@ -91,7 +92,7 @@ module frame_render_tb;
     logic [11:0] pc [0:N_PROBE-1] = '{12'h6D9, 12'hEEE, 12'h6D9, 12'h6D9,   // C4 E4 G4 pressed, D4 not
                                       12'h223, 12'h112,                     // C#4 black, gap between keys
                                       12'h4C8, 12'h234,                     // voice 1 bar: last filled px, first empty
-                                      12'h234,                              // idle voice 4: empty track
+                                      12'h112,                              // row 7: no voice row on the 2-voice screen, page colour
                                       12'h223};                             // G#4 black, not pressed
     integer      probe_hits;
     integer      p;

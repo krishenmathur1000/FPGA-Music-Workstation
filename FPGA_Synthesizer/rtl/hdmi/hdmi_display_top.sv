@@ -24,6 +24,8 @@ module hdmi_display_top (
     input  logic [3:0][6:0]    voice_note,     // note_lut index per voice
     input  logic [3:0][1:0]    voice_stage,    // 0 off, 1 attack, 2 decay, 3 release
     input  logic [3:0][7:0]    voice_level,    // envelope level 0..255
+    input  logic [1:0]         instrument,     // selected: 00 piano, 01 guitar, 10 drums, 11 synth
+    input  logic [3:0][1:0]    voice_instr,    // instrument of each voice
 
     // HDMI
     output logic               hdmi_tmds_clk_p,
@@ -68,6 +70,7 @@ module hdmi_display_top (
         .sample_en(sample_en), .mixed_sample(mixed_sample),
         .keys_down(keys_down), .octave(octave), .sustain(sustain),
         .voice_note(voice_note), .voice_stage(voice_stage), .voice_level(voice_level),
+        .instrument(instrument), .voice_instr(voice_instr),
         .pix_clk(clk_pix), .pix_rst(pix_rst),
         .red(red), .green(green), .blue(blue),
         .hsync(hsync), .vsync(vsync), .vde(vde)

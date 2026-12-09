@@ -6,16 +6,14 @@ module screen_text_rom (
 );
     always_comb begin
         case (row)
-            5'd1: line = "  PIANO SYNTH                       OCTAVE      SUSTAIN        VOICES  /4       ";
-            5'd3: line = "  #   NOTE   FREQUENCY   STAGE      LEVEL                                       ";
+            5'd1: line = "  FPGA SYNTH                        OCTAVE      SUSTAIN        VOICES  /2       ";
+            5'd3: line = "  #   NOTE   FREQUENCY   STAGE      LEVEL                             SOUND     ";
             5'd4: line = "  1                                                                             ";
             5'd5: line = "  2                                                                             ";
-            5'd6: line = "  3                                                                             ";
-            5'd7: line = "  4                                                                             ";
             5'd9: line = "  SCOPE: MIXED OUTPUT     12.8 ms / SCREEN    TRIGGER: RISING ZERO CROSSING     ";
-            5'd20: line = "  A-K PLAY    W E T Y U SHARPS    Z/X OCTAVE    SPACE SUSTAIN                   ";
-            5'd25: line = "     W     E         T    Y     U                                               ";
-            5'd28: line = "   A    S    D    F     G    H    J    K                                        ";
+            5'd20: line = "  KEYS A-; W-P   Z/X OCTAVE   1 PIANO 2 GUITAR 3 DRUMS 4 SYNTH   SPACE SUSTAIN  ";
+            5'd25: line = "     W     E         T    Y     U         O    P                                ";
+            5'd28: line = "   A    S    D    F     G    H    J    K     L    ;                             ";
             default: line = "                                                                                ";
         endcase
     end

@@ -1,4 +1,4 @@
-// display_engine.sv  -- piano screen
+// display_engine.sv  -- keyboard workstation screen
 // Everything in the graphics subsystem except the two Vivado IP blocks
 // (clk_wiz_0 and hdmi_tx_0). Keeping the IP out lets the whole picture
 // pipeline be simulated in any simulator (see tb/hdmi/frame_render_tb.sv).
@@ -9,8 +9,8 @@
 //                            -> compositor -> RGB
 //
 // Screen layout (640 x 480, 8 x 16 text cells):
-//   row 1          title, octave, sustain, voice count
-//   rows 3-7       voices table + level bars
+//   row 1          title, instrument, octave, sustain, voice count
+//   rows 3-5       voices table (2 voices) + level bars
 //   row 9          scope caption
 //   y 168..311     scope (mixed output), centre y = 240, +/-64 px
 //   row 20         keyboard help
@@ -35,6 +35,8 @@ module display_engine #(
     input  logic [3:0][6:0]    voice_note,     // note_lut index per voice
     input  logic [3:0][1:0]    voice_stage,    // 0 off, 1 attack, 2 decay, 3 release
     input  logic [3:0][7:0]    voice_level,    // envelope level 0..255
+    input  logic [1:0]         instrument,     // selected: 00 piano, 01 guitar, 10 drums, 11 synth
+    input  logic [3:0][1:0]    voice_instr,    // instrument of each voice
 
     // pixel domain
     input  logic               pix_clk,
@@ -94,21 +96,35 @@ module display_engine #(
     );
 
     // ---------------- status into the pixel domain ----------------
-    localparam integer SW = 25 + 3 + 1 + 28 + 8 + 32;   // 97 bits
+    localparam integer SW = 25 + 3 + 1 + 28 + 8 + 32 + 2 + 8;   // 107 bits
 
-    logic [24:0]     keys_p;
+    logic [SW-1:0]   status_live;     // latest snapshot, may change mid-frame
+    logic [24:0]     keys_p;          // frame-stable copies used for drawing
     logic [2:0]      octave_p;
     logic            sustain_p;
     logic [3:0][6:0] note_p;
     logic [3:0][1:0] stage_p;
     logic [3:0][7:0] level_p;
+    logic [1:0]      instr_p;
+    logic [3:0][1:0] vinstr_p;
 
     status_cdc #(.WIDTH(SW)) u_status_cdc (
         .src_clk(clk), .src_rst(rst),
-        .src_data({keys_down, octave, sustain, voice_note, voice_stage, voice_level}),
+        .src_data({keys_down, octave, sustain, voice_note, voice_stage, voice_level,
+                   instrument, voice_instr}),
         .dst_clk(pix_clk), .dst_rst(pix_rst),
-        .dst_data({keys_p, octave_p, sustain_p, note_p, stage_p, level_p})
+        .dst_data(status_live)
     );
+
+    // Take a new status only at the start of vertical blanking, like the
+    // scope's bank swap, so one frame never shows two different states
+    // (a character changing halfway down its 16 rows would look torn).
+    always_ff @(posedge pix_clk) begin
+        if (pix_rst)
+            {keys_p, octave_p, sustain_p, note_p, stage_p, level_p, instr_p, vinstr_p} <= '0;
+        else if (drawX == 10'd0 && drawY == 10'd480)
+            {keys_p, octave_p, sustain_p, note_p, stage_p, level_p, instr_p, vinstr_p} <= status_live;
+    end
 
     // ---------------- text + level bars ----------------
     logic       text_on, bar_track, bar_fill;
@@ -119,6 +135,7 @@ module display_engine #(
         .drawX(drawX), .drawY(drawY),
         .octave(octave_p), .sustain(sustain_p),
         .voice_note(note_p), .voice_stage(stage_p), .voice_level(level_p),
+        .instrument(instr_p), .voice_instr(vinstr_p),
         .text_on(text_on), .text_color(text_color),
         .bar_track(bar_track), .bar_fill(bar_fill)
     );

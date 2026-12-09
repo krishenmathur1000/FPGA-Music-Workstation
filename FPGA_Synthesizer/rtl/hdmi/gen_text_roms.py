@@ -29,30 +29,31 @@ def place(*parts):
 
 
 SCREEN = {
-    # title; dynamic: octave digit col 43, sustain ON/OFF cols 56-58,
-    # voice count col 70
-    1:  place((2, "PIANO SYNTH"), (36, "OCTAVE"), (48, "SUSTAIN"),
-              (63, "VOICES"), (71, "/4")),
-    # voices table header; dynamic rows 4-7: name 6-8, freq 13-19,
-    # "Hz" 21-22, stage 25-31, level bar drawn at x 288..543 (cols 36-67)
-    3:  place((2, "#"), (6, "NOTE"), (13, "FREQUENCY"), (25, "STAGE"), (36, "LEVEL")),
+    # title; dynamic: instrument name cols 13-18, octave digit col 43,
+    # sustain ON/OFF cols 56-58, voice count col 70
+    1:  place((2, "FPGA SYNTH"), (36, "OCTAVE"), (48, "SUSTAIN"),
+              (63, "VOICES"), (71, "/2")),
+    # voices table header; dynamic rows 4-5: name 6-8, freq 13-19,
+    # "Hz" 21-22 (drums: drum name 13-18), stage 25-31, level bar at
+    # x 288..543 (cols 36-67), instrument 70-75
+    3:  place((2, "#"), (6, "NOTE"), (13, "FREQUENCY"), (25, "STAGE"), (36, "LEVEL"),
+              (70, "SOUND")),
     4:  place((2, "1")),
     5:  place((2, "2")),
-    6:  place((2, "3")),
-    7:  place((2, "4")),
     # scope caption (scope area is y 168..311)
     9:  place((2, "SCOPE: MIXED OUTPUT"), (26, "12.8 ms / SCREEN"),
               (46, "TRIGGER: RISING ZERO CROSSING")),
-    # keyboard help (PROPOSED key mapping, to be agreed with the input side)
-    20: place((2, "A-K PLAY"), (14, "W E T Y U SHARPS"), (34, "Z/X OCTAVE"),
-              (48, "SPACE SUSTAIN")),
-    # labels drawn on the on-screen piano (piano_keys.sv geometry):
-    # black keys C# D# F# G# A# of the first octave
-    25: place((5, "W"), (11, "E"), (21, "T"), (26, "Y"), (32, "U")),
+    # keyboard help (key_mapper.sv layout)
+    20: place((2, "KEYS A-; W-P"), (17, "Z/X OCTAVE"),
+              (30, "1 PIANO 2 GUITAR 3 DRUMS 4 SYNTH"), (65, "SPACE SUSTAIN")),
+    # labels drawn on the on-screen piano (piano_keys.sv geometry), the
+    # 17 keys of key_mapper.sv: black keys C# D# F# G# A# C# D#
+    25: place((5, "W"), (11, "E"), (21, "T"), (26, "Y"), (32, "U"),
+              (42, "O"), (47, "P")),
     # row 27 is fully dynamic: "C<oct>" at cols 2-3, 38-39, 75-76
-    # white keys C D E F G A B C of the first octave
+    # white keys C D E F G A B C D E
     28: place((3, "A"), (8, "S"), (13, "D"), (18, "F"), (24, "G"),
-              (29, "H"), (34, "J"), (39, "K")),
+              (29, "H"), (34, "J"), (39, "K"), (45, "L"), (50, ";")),
 }
 
 
