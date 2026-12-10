@@ -56,8 +56,14 @@ module urbana_workstation_top #(
     // ---------------- reset (as urbana_audio_top) ----------------
     (* ASYNC_REG = "TRUE" *) logic [1:0] reset_sync = 2'b11;
     always_ff @(posedge clk) reset_sync <= {reset_sync[0], reset};
-    logic rst;
-    assign rst = reset_sync[1];
+
+    // One more register for fan-out: rst drives ~6400 flip-flops across the
+    // chip (synth, MicroBlaze area, display). MAX_FANOUT lets Vivado copy this
+    // register so no single copy has to reach all of them; the first build
+    // had one 6386-load net (synchronizers can't be copied, so it's a
+    // separate register). Every copy releases on the same clock edge.
+    (* MAX_FANOUT = 200 *) logic rst = 1'b1;
+    always_ff @(posedge clk) rst <= reset_sync[1];
 
     // ---------------- MicroBlaze + USB (block design) ----------------
     logic [31:0] keycode0_gpio, keycode1_gpio;

@@ -11,7 +11,10 @@
 //
 // sample_tick must come when 'sample' is settled for the current audio
 // sample (the workstation top uses a strobe just before the next sample_en,
-// valid for every instrument's pipeline latency).
+// valid for every instrument's pipeline latency). |sample| is registered
+// every clock, so 'sample' must already be settled 1 clock before the tick
+// (it is: the strobe is 8 clocks before the next sample_en). This keeps the
+// absolute value out of the compare/add path for timing.
 module voice_meter #(
     parameter integer WINDOW       = 1024,   // samples (~20 ms at 50 kHz)
     parameter integer STAGE_MARGIN = 4
@@ -36,7 +39,7 @@ module voice_meter #(
     logic [WIN_W-1:0] cnt;
     logic [7:0]       peak, m, new_lvl;
 
-    assign m       = mag(sample);
+    always_ff @(posedge clk) m <= rst ? 8'd0 : mag(sample);   // registered |sample|
     assign new_lvl = (m > peak) ? m : peak;
 
     always_ff @(posedge clk) begin
